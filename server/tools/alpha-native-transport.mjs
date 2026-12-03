@@ -34,6 +34,9 @@ function decodePayload(payload) {
   return { text: payload, reply: null };
 }
 
+globalThis.window = new EventTarget();
+const { decodePayload: decodeWebPayload, projectChatReactions } = await import('../../client/web/alpha-client.mjs');
+
 let f, web, wc, nc, nativeGenesis, nativeManifest, nativeRoot, webSocket;
 let bridgeV1Dir, bridgeSecret, bridgeQueues, bridgeAckPath;
 const nativeAccount = 'native_android';
@@ -163,7 +166,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
         const mediaId = randomBytes(16).toString('hex');
         for (let index = 0; index < total; index++) {
           const chunk = bytes.subarray(index * 32768, (index + 1) * 32768).toString('base64');
-          const payload = JSON.stringify({ shade: 1, m: { id: mediaId, mime: 'image/jpeg', index, total, chunk } });
+          const payload = JSON.stringify({ shade: 1, m: { id: mediaId, mime: request.mime ?? 'image/jpeg', index, total, chunk } });
           const m = await sealMessage(payload, [web.manifest], [nativeManifest], web.session, trust);
           if (!(await operation(f, web, wc, 'send', m)).result.accepted) throw Error('media send rejected');
         }
@@ -180,17 +183,18 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       const trust = { senderRoot: nativeRoot, recipientRoot: web.vault.signingKey,
         senderGenesis: nativeGenesis, recipientGenesis: web.genesis };
       const parts = [];
+      let mime;
       const refs = [];
       for (const bundle of inbox.filter(b => b.message.from === nativeAccount)) {
         const plaintext = await openMessage(bundle, web.session, trust);
         refs.push(messageRef(bundle.message));
-        const parsed = JSON.parse(plaintext);
-        if (parsed.shade === 1 && parsed.m) parts[parsed.m.index] = Buffer.from(parsed.m.chunk, 'base64');
+        const { media } = decodeWebPayload(plaintext);
+        if (media) { mime = media.mime; parts[media.index] = Buffer.from(media.chunk, 'base64'); }
       }
       if (refs.length) await operation(f, web, wc, 'ack', refs);
       const assembled = Buffer.concat(parts.filter(Boolean));
       result = { hex: createHash('sha256').update(assembled).digest('hex'),
-        count: parts.filter(Boolean).length, b64: assembled.toString('base64') };
+        count: parts.filter(Boolean).length, b64: assembled.toString('base64'), mime };
     } else if (request.action === 'web-retractions') {
       result = (await operation(f, web, wc, 'retractions', { since: request.since || 0 })).result;
     } else if (request.action === 'web-fetch-open') {
@@ -203,7 +207,14 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       const ref = messageRef(bundle.message);
       await operation(f, web, wc, 'ack', [ref]);
       const decoded = decodePayload(plaintext);
-      result = { plaintext: decoded.text, reply: decoded.reply, ref };
+      const reaction = decodeWebPayload(plaintext).reaction;
+      result = { plaintext: decoded.text, reply: decoded.reply, ref, reaction };
+      if (reaction) {
+        const original = { ref: request.target, from: web.session.account, to: nativeAccount };
+        result.projected = projectChatReactions([original,
+          { ref, from: nativeAccount, to: web.session.account, reaction, createdAt: bundle.message.createdAt }],
+          web.session.account).get(request.target);
+      }
     } else if (request.action === 'web-status') {
       result = (await operation(f, web, wc, 'status', [request.ref])).result;
     } else throw Error('Unknown test action');

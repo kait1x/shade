@@ -8,6 +8,7 @@
 /// через V2SyncService. v1-поток (main_native.dart) не затрагивается.
 library;
 
+import 'package:shade/core/services/device_v2/payload.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -469,13 +470,24 @@ class V2ConversationNotifier extends StateNotifier<V2ConversationState> {
             : {
                 'ref': reply.ref,
                 'from': reply.mine ? _sync.account : peer,
-                'text': reply.isImage ? 'Фото' : reply.text,
+                'text': reply.preview,
               });
     if (_disposed) return;
     state = state.copyWith(clearReply: true);
   }
 
   Future<void> sendImage(List<int> bytes) => _sync.sendImage(peer, bytes);
+
+  Future<void> sendVoice(List<int> bytes) =>
+      _sync.sendImage(peer, bytes, mime: 'audio/mp4');
+
+  Future<void> sendLocation(String text) async {
+    await _sync.send(peer, text);
+  }
+
+  Future<void> react(V2MessageView message, String? emoji) async {
+    await _sync.send(peer, encodeChatReaction(message.reactionRef, emoji));
+  }
 
   void setReply(V2MessageView message) =>
       state = state.copyWith(replyTo: message);

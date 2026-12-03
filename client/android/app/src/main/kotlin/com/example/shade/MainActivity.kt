@@ -9,6 +9,8 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
 
+    private val chatMedia = ChatMedia(this)
+
     private val keyWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private val CHANNEL = "com.shade.app/security"
@@ -29,8 +31,14 @@ class MainActivity : FlutterActivity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
+    override fun onPause() {
+        chatMedia.reset()
+        super.onPause()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        chatMedia.attach(flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {

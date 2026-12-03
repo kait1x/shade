@@ -14,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shade/core/database/database_service.dart';
 import 'package:shade/core/services/crypto_service.dart';
 import 'package:shade/core/services/device_v2/crypto.dart';
+import 'package:shade/core/services/device_v2/payload.dart';
+import 'package:shade/core/services/device_v2/sync.dart';
 import 'package:shade/core/services/device_v2/protocol.dart';
 import 'package:shade/core/services/device_v2/repository.dart';
 import 'package:shade/core/services/device_v2/store.dart';
@@ -258,6 +260,64 @@ void main() {
     expect(images.length, 2);
     expect(
         images.firstWhere((m) => m['direction'] == 'in')['imageData'], photo2);
+
+    // An audio attachment is chunked and authenticated exactly like a photo,
+    // but the MIME type survives and only the player receives the bytes.
+    final clip = Uint8List.fromList(List.generate(36000, (i) => i % 251));
+    await repo.sendMedia('native_web', clip, mime: 'audio/mp4');
+    final webAudio = await request({'action': 'web-fetch-media'});
+    expect(webAudio['mime'], 'audio/mp4');
+    expect(base64.decode(webAudio['b64'] as String), clip);
+    await request({
+      'action': 'web-send',
+      'media': base64.encode(clip),
+      'mime': 'audio/webm'
+    });
+    await repo.syncInbox();
+
+    const location = '📍 Геопозиция\n55.75000, 37.62000';
+    await repo.sendMessage('native_web', location);
+    expect(
+        (await request({'action': 'web-fetch-open'}))['plaintext'], location);
+    await request({'action': 'web-send', 'text': location});
+    await repo.syncInbox();
+
+    final sync = V2SyncService(repository: repo, database: db);
+    addTearDown(sync.dispose);
+    final conversation = await sync.conversation('native_web');
+    final webClip =
+        conversation.singleWhere((message) => message.isVoice && !message.mine);
+    expect(webClip.mediaMime, 'audio/webm');
+    expect(webClip.isImage, false);
+    expect(webClip.imageData, clip);
+    expect(conversation.where((message) => message.text == location),
+        hasLength(2));
+
+    final target = webClip.reactionRef;
+    await repo.sendMessage('native_web', encodeChatReaction(target, '👍'));
+    final webReaction =
+        await request({'action': 'web-fetch-open', 'target': target});
+    expect(webReaction['reaction'], {'target': target, 'emoji': '👍'});
+    expect(webReaction['projected'], {'peerReaction': '👍'});
+    final unreadBefore = (await store.unreadCounts())['native_web'];
+    await request(
+        {'action': 'web-send', 'text': encodeChatReaction(target, '🔥')});
+    await repo.syncInbox();
+    final reacted = (await sync.conversation('native_web'))
+        .singleWhere((message) => message.reactionRef == target);
+    expect(reacted.myReaction, '👍');
+    expect(reacted.peerReaction, '🔥');
+    expect((await store.unreadCounts())['native_web'], unreadBefore);
+    await request(
+        {'action': 'web-send', 'text': encodeChatReaction(target, null)});
+    await repo.syncInbox();
+    final afterRemoval = await sync.conversation('native_web');
+    expect(
+        afterRemoval
+            .singleWhere((message) => message.reactionRef == target)
+            .peerReaction,
+        isNull);
+    expect(afterRemoval, hasLength(conversation.length));
 
     // Продление lease и отправка после него.
     await repo.renewLease(force: true);

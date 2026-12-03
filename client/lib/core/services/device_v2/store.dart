@@ -136,6 +136,7 @@ class V2Store {
     required String messageId,
     required int createdAt,
     required Map<String, dynamic> payload,
+    bool reaction = false,
   }) async {
     final db = await chatDatabase;
     return db.transaction((txn) async {
@@ -149,7 +150,7 @@ class V2Store {
         'message_id': messageId,
         'created_at': createdAt,
         'payload': jsonEncode(payload),
-        'status': 'received',
+        'status': reaction ? 'reaction' : 'received',
         'acked': 0
       });
       return true;
@@ -199,6 +200,7 @@ class V2Store {
     required String messageId,
     required int createdAt,
     required Map<String, dynamic> payload,
+    bool reaction = false,
   }) async {
     await (await chatDatabase).insert(
         'v2_messages',
@@ -209,7 +211,7 @@ class V2Store {
           'message_id': messageId,
           'created_at': createdAt,
           'payload': jsonEncode(payload),
-          'status': 'server',
+          'status': reaction ? 'reaction' : 'server',
           'acked': 1
         },
         conflictAlgorithm: ConflictAlgorithm.replace);
@@ -266,7 +268,9 @@ class V2Store {
         'direction': row['direction'],
         'message_id': row['id'],
         'created_at': row['createdAt'],
-        'status': row['status'] == 'retracted' ? 'retracted' : 'imported',
+        'status': ['retracted', 'reaction'].contains(row['status'])
+            ? row['status']
+            : 'imported',
         'payload': payload,
         'acked': 1
       });
@@ -279,7 +283,7 @@ class V2Store {
     await db.execute(
         'CREATE TABLE IF NOT EXISTS v2_chat_read(peer TEXT PRIMARY KEY, until_ms INTEGER NOT NULL)');
     final rows = await db.rawQuery(
-        "SELECT m.peer, COUNT(*) AS unread FROM v2_messages m LEFT JOIN v2_chat_read r ON m.peer=r.peer WHERE m.direction='in' AND m.status!='retracted' AND m.created_at>COALESCE(r.until_ms,0) GROUP BY m.peer");
+        "SELECT m.peer, COUNT(*) AS unread FROM v2_messages m LEFT JOIN v2_chat_read r ON m.peer=r.peer WHERE m.direction='in' AND m.status NOT IN ('retracted','reaction') AND m.created_at>COALESCE(r.until_ms,0) GROUP BY m.peer");
     return {for (final r in rows) r['peer'] as String: r['unread'] as int};
   }
 

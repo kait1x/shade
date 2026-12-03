@@ -32,6 +32,33 @@ const SEND_BATCH_LIMIT = 8;
 const SEND_BATCH_BYTES = 1536 * 1024;
 const MEDIA_CHUNK_BYTES = 32768;
 export const voiceMime = mime => /^audio\/(webm|ogg|mp4|aac|wav|mpeg)$/i.test(mime);
+const reactionEmojis = new Set(['👍', '❤️', '😂', '🔥', '😮', '😢']);
+function validReaction(reaction) {
+  return typeof reaction?.target === 'string' && reaction.target.length > 0 &&
+    reaction.target.length <= 200 && (reaction.emoji === null || reactionEmojis.has(reaction.emoji));
+}
+const reactionText = emoji => emoji === null ? 'Реакция снята' : `Реакция: ${emoji}`;
+function encodeReaction(reaction) {
+  const { target, emoji } = reaction;
+  return JSON.stringify({ shade: 1, t: reactionText(emoji), x: { target, emoji } });
+}
+export function projectChatReactions(messages, account) {
+  const byRef = new Map(messages.filter(message => !message.reaction).map(message => [message.ref, message]));
+  const projected = new Map();
+  const events = messages.filter(message => validReaction(message.reaction) &&
+    message.status !== 'retracted' && message.status !== 'blocked')
+    .sort((a, b) => a.createdAt - b.createdAt || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+  for (const event of events) {
+    const target = byRef.get(event.reaction.target);
+    if (!target || target.status === 'retracted' || !(
+      (event.from === target.from && event.to === target.to) ||
+      (event.from === target.to && event.to === target.from))) continue;
+    const values = projected.get(target.ref) ?? {};
+    values[event.from === account ? 'myReaction' : 'peerReaction'] = event.reaction.emoji;
+    projected.set(target.ref, values);
+  }
+  return projected;
+}
 function encodePayload(text, reply) {
   check(typeof reply.ref === 'string' && reply.ref.length <= 200 &&
     typeof reply.from === 'string' && typeof reply.text === 'string' && reply.text.length > 0,
@@ -39,10 +66,13 @@ function encodePayload(text, reply) {
   return JSON.stringify({ shade: 1, t: text, r: { ref: reply.ref, from: reply.from,
     text: reply.text.slice(0, REPLY_PREVIEW_LIMIT) } });
 }
-function decodePayload(payload) {
+export function decodePayload(payload) {
   try {
     const parsed = JSON.parse(payload);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.shade === 1) {
+      if (typeof parsed.t === 'string' && validReaction(parsed.x)) {
+        return { text: parsed.t, reaction: parsed.x };
+      }
       if (parsed.m && typeof parsed.m === 'object' &&
         typeof parsed.m.id === 'string' && typeof parsed.m.mime === 'string' &&
         Number.isSafeInteger(parsed.m.index) && Number.isSafeInteger(parsed.m.total) &&
@@ -405,6 +435,7 @@ export class AlphaClient extends EventTarget {
         }
       } else if (liveRef.test(message.ref)) {
         const plain = message.status === 'retracted' ? '' :
+          message.reaction ? encodeReaction(message.reaction) :
           message.reply ? encodePayload(message.text ?? '', message.reply) : message.text ?? '';
         // Leave room for JSON escaping, metadata and the device signature.
         if (new TextEncoder().encode(JSON.stringify(plain)).length > 63000) {
@@ -585,9 +616,15 @@ export class AlphaClient extends EventTarget {
   // Отправка: sealMessage шифрует payload отдельно для каждого устройства
   // получателя (fanout конвертов) и подписывает от имени нашего устройства.
   // Сообщение сначала коммитится в локальный outbox — сетевой сбой его не теряет.
-  async send(account, text, reply = null) {
+  async send(account, text, reply = null, reaction = null) {
     return this.exclusive(async () => {
-      check(text.trim().length > 0, 'Введите сообщение');
+      check(reaction != null ? validReaction(reaction) : text.trim().length > 0, 'Некорректное сообщение');
+      if (reaction) {
+        const target = this.state.messages.find(message => message.ref === reaction.target && !message.reaction);
+        check(target && !['queued', 'blocked', 'retracted'].includes(target.status) &&
+          ((target.from === this.session.account && target.to === account) ||
+          (target.from === account && target.to === this.session.account)), 'Сообщение для реакции недоступно');
+      }
       if (reply != null) check(reply.text.trim().length > 0, 'Некорректное сообщение для ответа');
       // Refresh directories while online; offline sends use a pinned, unexpired
       // roster. A stale signed outbox entry is retained and shown as blocked.
@@ -597,17 +634,21 @@ export class AlphaClient extends EventTarget {
           const next = structuredClone(this.state); putContact(next, account, await this.inspectContact(account)); await this.save(next);
         }
       }
-      const m = await c.sealMessage(reply ? encodePayload(text, reply) : text,
+      const m = await c.sealMessage(reaction ? encodeReaction(reaction) : reply ? encodePayload(text, reply) : text,
         this.state.own.history, account === this.session.account
           ? this.state.own.history : contact(this.state, account)?.history,
         this.session, this.trust(this.session.account, account), this.serverNow());
       const next = structuredClone(this.state);
-      next.outbox.push(m); next.messages.push({ ref: ref(m), from: m.from, to: m.to, text, reply,
+      next.outbox.push(m); next.messages.push({ ref: ref(m), from: m.from, to: m.to,
+        text: reaction ? reactionText(reaction.emoji) : text, reply, ...(reaction ? { reaction } : {}),
         createdAt: m.createdAt, status: 'queued', devices: [] });
       await this.save(next);
       if (navigator.onLine) this.scheduleSync();
       return m.id; // Local commit succeeded; keep retrying the exact ciphertext.
     });
+  }
+  async react(account, target, emoji) {
+    return this.send(account, '', null, { target, emoji });
   }
   // Local-only contact note, mirroring Android's per-contact note. Stored in
   // the encrypted state (unlike Android's plain SharedPreferences) and never
@@ -1073,7 +1114,7 @@ export class AlphaClient extends EventTarget {
             continue;
           }
           if (!next.messages.some(item => item.ref === ref(m))) next.messages.push({ ref: ref(m), from: m.from, to: m.to,
-            text: decoded.text, reply: decoded.reply, createdAt: m.createdAt,
+            text: decoded.text, reply: decoded.reply, reaction: decoded.reaction, createdAt: m.createdAt,
             status: m.from === this.session.account ? 'accepted' : 'received', devices: [] });
           if (!next.pendingAck.includes(ref(m))) next.pendingAck.push(ref(m));
         }

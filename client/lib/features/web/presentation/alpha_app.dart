@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:shade/features/chats/presentation/widgets/chat_reactions.dart';
 import 'package:shade/features/chats/presentation/widgets/conversation_title.dart';
 import 'package:flutter/material.dart';
 import '../../feed/shade_feed.dart';
@@ -643,6 +644,21 @@ class _ConversationState extends State<_Conversation>
               child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (!['queued', 'blocked', 'retracted'].contains(m['status']))
+            ChatReactionPicker(
+              selected: m['myReaction'] as String?,
+              onPick: (emoji) async {
+                Navigator.pop(ctx);
+                try {
+                  await widget.controller.act('react', {
+                    'account': widget.controller.selected, 'ref': m['ref'], 'emoji': emoji,
+                  });
+                } catch (_) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Не удалось отправить реакцию')));
+                }
+              },
+            ),
           ListTile(
             leading: Icon(Icons.reply_rounded,
                 color: context.shadeColor(ShadeColors.cyan)),
@@ -654,7 +670,8 @@ class _ConversationState extends State<_Conversation>
               setState(() => replyTo = {
                     'ref': m['ref'],
                     'from': m['from'],
-                    'text': m['text'],
+                    'text': _isVoiceMedia(m['media']) ? 'Голосовое сообщение' :
+                        m['media'] != null ? 'Фото' : m['text'],
                   });
             },
           ),
@@ -982,6 +999,8 @@ class _ConversationState extends State<_Conversation>
                                                 : null,
                                             status: AlphaController.status(m),
                                             deliveryLabel: AlphaController.delivery(m),
+                                            myReaction: m['myReaction'] as String?,
+                                            peerReaction: m['peerReaction'] as String?,
                                             groupedWithPrevious: grouped(items.length - 2 - i),
                                             groupedWithNext: grouped(items.length - i),
                                             onLongPress: () => _showMessageMenu(m),

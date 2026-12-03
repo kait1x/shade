@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'payload.dart';
 import 'protocol.dart';
 import 'repository.dart';
 
@@ -109,8 +110,13 @@ extension DeviceHistory on V2ChatRepository {
                 (row['direction'] == 'in' && ref[0] == row['peer'] ||
                     row['direction'] == 'out' && ref[0] == account),
             'Неверная запись истории');
-        final local = await crypto.encryptData(row['plain'] as String,
-            spkiToPem(target['encryptionKey'] as String));
+        final plain = row['plain'] as String;
+        final local = await crypto.encryptData(
+            plain, spkiToPem(target['encryptionKey'] as String));
+        if (row['status'] != 'retracted' &&
+            decodePayload(plain)['reaction'] != null) {
+          row['status'] = 'reaction';
+        }
         if (await store.importHistoryRow(row, local)) count++;
         if (row['status'] == 'retracted')
           await store.markRetracted(row['ref'] as String);

@@ -7,6 +7,8 @@ import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 
+import 'chat_location_map.dart';
+
 bool groupChatMessages(DateTime a, DateTime b) =>
     DateUtils.isSameDay(a, b) &&
     a.difference(b).abs() < const Duration(minutes: 5);
@@ -24,6 +26,8 @@ class MessageBubble extends StatefulWidget {
   final String status; // 'sent', 'delivered', 'read'
   final VoidCallback? onLongPress;
   final Widget? voicePlayer;
+  final String? myReaction;
+  final String? peerReaction;
   final VoidCallback? onOpenLocation;
   final bool groupedWithPrevious;
   final bool groupedWithNext;
@@ -43,6 +47,8 @@ class MessageBubble extends StatefulWidget {
     this.deliveryLabel,
     this.onLongPress,
     this.voicePlayer,
+    this.myReaction,
+    this.peerReaction,
     this.onOpenLocation,
     this.groupedWithPrevious = false,
     this.groupedWithNext = false,
@@ -80,6 +86,7 @@ class _MessageBubbleState extends State<MessageBubble> {
     final alignment = isMine ? Alignment.centerRight : Alignment.centerLeft;
     const outer = Radius.circular(16);
     const joined = Radius.circular(6);
+    final point = widget.onOpenLocation == null ? null : chatCoordinates(text);
     final plainText =
         !isImage && widget.voicePlayer == null && widget.onOpenLocation == null;
     final metadata = Semantics(
@@ -259,7 +266,10 @@ class _MessageBubbleState extends State<MessageBubble> {
                                                 ShadeColors.textPrimary)))),
                           if (widget.voicePlayer != null) widget.voicePlayer!,
                           if (widget.onOpenLocation != null) ...[
-                            _LocationPreview(text: text),
+                            if (point != null)
+                              SizedBox(
+                                  width: 280,
+                                  child: ChatLocationMap(point: point)),
                             TextButton.icon(
                               onPressed: widget.onOpenLocation,
                               style: TextButton.styleFrom(
@@ -299,6 +309,49 @@ class _MessageBubbleState extends State<MessageBubble> {
                               padding: EdgeInsets.only(
                                   top: 4, right: isImage ? 5 : 0),
                               child: metadata,
+                            ),
+                          if (widget.myReaction != null ||
+                              widget.peerReaction != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Wrap(spacing: 4, runSpacing: 4, children: [
+                                for (final emoji in {
+                                  widget.myReaction,
+                                  widget.peerReaction
+                                }.whereType<String>())
+                                  DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: isMine
+                                          ? Colors.black.withValues(alpha: .08)
+                                          : context.shadeColor(
+                                              ShadeColors.greyBorder),
+                                      border: widget.myReaction == emoji
+                                          ? Border.all(
+                                              color: isMine
+                                                  ? Colors.black38
+                                                  : context.shadeColor(
+                                                      ShadeColors.textMuted))
+                                          : null,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 2),
+                                      child: Text(
+                                          widget.myReaction ==
+                                                  widget.peerReaction
+                                              ? '$emoji 2'
+                                              : emoji,
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              color: isMine
+                                                  ? Colors.black87
+                                                  : context.shadeColor(
+                                                      ShadeColors
+                                                          .textPrimary))),
+                                    ),
+                                  ),
+                              ]),
                             ),
                         ],
                       ),
@@ -449,81 +502,5 @@ class _FullScreenImage extends StatelessWidget {
         );
       }
     }
-  }
-}
-
-/// Bundled overview based on Natural Earth (public domain).
-/// Rendering a chat never sends coordinates to a tile provider.
-class _LocationPreview extends StatelessWidget {
-  const _LocationPreview({required this.text});
-
-  final String text;
-  static final _coordinates = RegExp(
-    r'^📍 Геопозиция\n(-?\d{1,2}\.\d{5}), (-?\d{1,3}\.\d{5})$',
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final match = _coordinates.firstMatch(text);
-    if (match == null) return const SizedBox.shrink();
-    final latitude = double.parse(match[1]!);
-    final longitude = double.parse(match[2]!);
-    if (latitude.abs() > 90 || longitude.abs() > 180) {
-      return const SizedBox.shrink();
-    }
-
-    return Semantics(
-      image: true,
-      label: 'Геопозиция на обзорной карте',
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: SizedBox(
-          width: 280,
-          child: AspectRatio(
-            aspectRatio: 2,
-            child: LayoutBuilder(
-              builder: (context, bounds) {
-                const markerSize = 13.0;
-                final x = (longitude + 180) / 360 * bounds.maxWidth;
-                final y = (90 - latitude) / 180 * bounds.maxHeight;
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.asset(
-                      'assets/maps/world.png',
-                      fit: BoxFit.fill,
-                      excludeFromSemantics: true,
-                    ),
-                    Positioned(
-                      left: (x - markerSize / 2)
-                          .clamp(
-                              0.0,
-                              (bounds.maxWidth - markerSize)
-                                  .clamp(0.0, double.infinity))
-                          .toDouble(),
-                      top: (y - markerSize / 2)
-                          .clamp(
-                              0.0,
-                              (bounds.maxHeight - markerSize)
-                                  .clamp(0.0, double.infinity))
-                          .toDouble(),
-                      child: Container(
-                        width: markerSize,
-                        height: markerSize,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFF685C),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

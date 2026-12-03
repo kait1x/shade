@@ -74,6 +74,47 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets(
+      'reaction picker can remove a projected reaction from a web message',
+      (tester) async {
+    final actions = <String, Map<String, dynamic>>{};
+    final controller = AlphaController((action, payload) async {
+      actions[action] = payload;
+      return null;
+    })
+      ..apply({
+        'account': 'alice',
+        'selected': 'bob',
+        'connected': true,
+        'peers': [
+          {'account': 'bob', 'pinned': true}
+        ],
+        'messages': [
+          {
+            'ref': 'message',
+            'from': 'bob',
+            'to': 'alice',
+            'text': 'Привет',
+            'createdAt': 1700000000000,
+            'status': 'received',
+            'myReaction': '🔥',
+            'peerReaction': '🔥',
+          }
+        ],
+      });
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(ShadeAlphaApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(find.text('🔥 2'), findsOneWidget);
+    await tester.longPress(find.text('Привет'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Снять реакцию 🔥'));
+    await tester.pumpAndSettle();
+    expect(
+        actions['react'], {'account': 'bob', 'ref': 'message', 'emoji': null});
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Reload restores the actual scroll offset in a tall lazy history',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);

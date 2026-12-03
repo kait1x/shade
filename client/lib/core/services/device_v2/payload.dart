@@ -19,6 +19,25 @@ const int replyPreviewLimit = 2000;
 const int mediaChunkRawBytes = 32768;
 const int maxPayloadBytes = 65536;
 
+const chatReactionEmojis = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
+
+bool isVoiceMime(Object? mime) =>
+    mime is String &&
+    RegExp(r'^audio/(webm|ogg|mp4|aac|wav|mpeg)$').hasMatch(mime.toLowerCase());
+
+String encodeChatReaction(String target, String? emoji) {
+  check(
+      target.isNotEmpty &&
+          target.length <= 200 &&
+          (emoji == null || chatReactionEmojis.contains(emoji)),
+      'Некорректная реакция');
+  return jsonEncode({
+    'shade': 1,
+    't': emoji == null ? 'Реакция снята' : 'Реакция: $emoji',
+    'x': {'target': target, 'emoji': emoji},
+  });
+}
+
 String encodePayload(String text, Map<String, dynamic>? reply) {
   if (reply == null) return text;
   final ref = reply['ref'];
@@ -50,6 +69,17 @@ Map<String, dynamic> decodePayload(String payload) {
   try {
     final parsed = jsonDecode(payload);
     if (parsed is Map<String, dynamic> && parsed['shade'] == 1) {
+      final reaction = parsed['x'];
+      if (parsed['t'] is String &&
+          reaction is Map<String, dynamic> &&
+          reaction['target'] is String &&
+          (reaction['target'] as String).isNotEmpty &&
+          (reaction['target'] as String).length <= 200 &&
+          reaction.containsKey('emoji') &&
+          (reaction['emoji'] == null ||
+              chatReactionEmojis.contains(reaction['emoji']))) {
+        return {'text': parsed['t'], 'reaction': reaction};
+      }
       final m = parsed['m'];
       if (m is Map<String, dynamic> &&
           m['id'] is String &&
@@ -107,9 +137,16 @@ String encodeMediaPayload({
   check(index >= 0 && total >= 1 && index < total, 'Некорректный индекс чанка');
   final payload = jsonEncode({
     'shade': 1,
-    'm': {'id': id, 'mime': mime, 'index': index, 'total': total, 'chunk': base64.encode(chunk)}
+    'm': {
+      'id': id,
+      'mime': mime,
+      'index': index,
+      'total': total,
+      'chunk': base64.encode(chunk)
+    }
   });
-  check(utf8.encode(payload).length <= maxPayloadBytes, 'Медиа-payload слишком большой');
+  check(utf8.encode(payload).length <= maxPayloadBytes,
+      'Медиа-payload слишком большой');
   return payload;
 }
 
@@ -125,8 +162,8 @@ List<String> splitMediaPayloads(Uint8List bytes,
           mime: mime,
           index: i,
           total: total,
-          chunk: Uint8List.sublistView(
-              bytes, i * mediaChunkRawBytes, min(bytes.length, (i + 1) * mediaChunkRawBytes)))
+          chunk: Uint8List.sublistView(bytes, i * mediaChunkRawBytes,
+              min(bytes.length, (i + 1) * mediaChunkRawBytes)))
   ];
 }
 
@@ -134,15 +171,23 @@ List<String> splitMediaPayloads(Uint8List bytes,
 Uint8List? assembleMedia(List<Map<String, dynamic>> parts) {
   if (parts.isEmpty) return null;
   final id = parts.first['id'];
+  final mime = parts.first['mime'];
   final total = parts.first['total'];
   if (total is! int || total < 1 || parts.length != total) return null;
   final byIndex = <int, Uint8List>{};
   for (final part in parts) {
-    if (part['id'] != id || part['total'] != total) return null;
+    if (part['id'] != id || part['total'] != total || part['mime'] != mime)
+      return null;
     final index = part['index'];
     final chunk = part['chunk'];
-    if (index is! int || chunk is! String || byIndex.containsKey(index)) return null;
-    final bytes = base64.decode(chunk);
+    if (index is! int || chunk is! String || byIndex.containsKey(index))
+      return null;
+    final Uint8List bytes;
+    try {
+      bytes = base64.decode(chunk);
+    } on FormatException {
+      return null;
+    }
     if (bytes.length > mediaChunkRawBytes) return null;
     byIndex[index] = bytes;
   }

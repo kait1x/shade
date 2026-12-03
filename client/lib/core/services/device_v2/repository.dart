@@ -1222,7 +1222,8 @@ class V2ChatRepository {
         peerRoot, existing?['checkpoint'] as Map<String, dynamic>?,
         // Identity can be pinned while the peer is away. Sending still needs
         // a current roster in _peerDirectory and sealMessage.
-        genesis: genesis, requireCurrentLease: false);
+        genesis: genesis,
+        requireCurrentLease: false);
     await store.saveContact(
         account: peer,
         root: peerRoot,
@@ -1447,12 +1448,16 @@ class V2ChatRepository {
               .cast<Map<String, dynamic>>()
               .firstWhere((e) =>
                   e['account'] == account && e['deviceId'] == _session.id);
+          final payload = own['payload'] as Map<String, dynamic>;
+          final plain = await crypto.decryptData(
+              jsonEncode(payload), session.encryptionPrivateKey);
           await store.insertSent(
               ref: messageRef(message),
               peer: message['to'] as String,
               messageId: message['id'] as String,
               createdAt: message['createdAt'] as int,
-              payload: own['payload'] as Map<String, dynamic>);
+              payload: payload,
+              reaction: decodePayload(plain)['reaction'] != null);
           await store.removeOutbox(entry['id'] as String);
         }
       } on AlphaTransportException catch (error) {
@@ -1530,7 +1535,9 @@ class V2ChatRepository {
               genesis: contact['genesis'] as Map<String, dynamic>,
               checkpoint: contact['checkpoint'] as Map<String, dynamic>);
         }
-        await v2.openMessage(bundle, _session, senderTrust, recipientTrust);
+        final plain =
+            await v2.openMessage(bundle, _session, senderTrust, recipientTrust);
+        final reaction = decodePayload(plain)['reaction'] != null;
         final own = (m['envelopes'] as List)
             .cast<Map<String, dynamic>>()
             .firstWhere(
@@ -1544,7 +1551,8 @@ class V2ChatRepository {
               peer: peer,
               messageId: m['id'] as String,
               createdAt: m['createdAt'] as int,
-              payload: own['payload'] as Map<String, dynamic>);
+              payload: own['payload'] as Map<String, dynamic>,
+              reaction: reaction);
           count++;
           refs.add(ref);
         } else {
@@ -1553,7 +1561,8 @@ class V2ChatRepository {
               peer: peer,
               messageId: m['id'] as String,
               createdAt: m['createdAt'] as int,
-              payload: own['payload'] as Map<String, dynamic>);
+              payload: own['payload'] as Map<String, dynamic>,
+              reaction: reaction);
           if (inserted) {
             count++;
             refs.add(ref);
@@ -1723,7 +1732,8 @@ class V2ChatRepository {
           'chunkRefs': chunkRefs,
           ...first,
           'text': '',
-          'isImage': true,
+          'isImage': !isVoiceMime(first['media']['mime']),
+          'mediaMime': first['media']['mime'],
           'imageData': assembled,
           'mediaId': entry.key
         });
@@ -1732,6 +1742,8 @@ class V2ChatRepository {
           ...first,
           'text': '📷 Фото загружается…',
           'mediaPending': true,
+          'mediaMime': first['media']['mime'],
+          'mediaId': entry.key,
           'chunkRefs': chunkRefs
         });
       }

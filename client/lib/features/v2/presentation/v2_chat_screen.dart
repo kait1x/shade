@@ -21,6 +21,9 @@ import 'package:shade/features/chats/presentation/widgets/message_bubble.dart';
 import 'package:shade/features/chats/presentation/widgets/message_input.dart';
 import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 
+import 'package:shade/features/chats/presentation/widgets/chat_reactions.dart';
+import 'package:shade/features/chats/presentation/widgets/chat_location_map.dart';
+import 'package:shade/features/chats/presentation/widgets/native_chat_media.dart';
 import 'package:shade/features/chats/presentation/widgets/conversation_title.dart';
 
 import 'v2_social.dart';
@@ -173,6 +176,9 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                 : 5,
             onSend: notifier.send,
             onImageSelected: notifier.sendImage,
+            onVoiceRecord: () => recordChatVoice(context, notifier.sendVoice),
+            onShareLocation: () =>
+                shareChatLocation(context, notifier.sendLocation),
             onTyping: notifier.notifyTyping),
       ]),
     );
@@ -196,7 +202,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                   color: context.shadeColor(ShadeColors.cyan),
                   fontSize: 13,
                   fontWeight: FontWeight.w600)),
-          Text(reply.isImage ? 'Фото' : reply.text,
+          Text(reply.preview,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -298,13 +304,28 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                                   ? 'Сообщение отозвано'
                                   : 'Сообщение отозвано отправителем')
                               : msg.mediaPending
-                                  ? 'Фото загружается…'
+                                  ? msg.isVoice
+                                      ? 'Голосовое загружается…'
+                                      : 'Фото загружается…'
                                   : msg.text,
                           timestamp: time,
                           isMine: msg.mine,
                           isEncrypted: true,
-                          isImage: msg.isImage,
-                          imageData: msg.imageData,
+                          isImage: !retracted && msg.isImage,
+                          imageData: msg.isImage ? msg.imageData : null,
+                          myReaction: retracted ? null : msg.myReaction,
+                          peerReaction: retracted ? null : msg.peerReaction,
+                          voicePlayer:
+                              !retracted && msg.isVoice && msg.imageData != null
+                                  ? NativeVoicePlayer(
+                                      id: msg.reactionRef,
+                                      bytes: msg.imageData!,
+                                      mine: msg.mine)
+                                  : null,
+                          onOpenLocation:
+                              !retracted && chatCoordinates(msg.text) != null
+                                  ? () => openChatLocation(context, msg.text)
+                                  : null,
                           imageLoading: msg.mediaPending,
                           status: retracted ? 'sent' : msg.status,
                           deliveryLabel: msg.statusLabel,
@@ -355,6 +376,22 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
       builder: (ctx) => SafeArea(
           child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (!retracted &&
+            msg.status != 'queued' &&
+            msg.status != 'blocked' &&
+            !msg.mediaPending)
+          ChatReactionPicker(
+              selected: msg.myReaction,
+              onPick: (emoji) async {
+                Navigator.pop(ctx);
+                try {
+                  await notifier.react(msg, emoji);
+                } catch (_) {
+                  if (context.mounted)
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Не удалось отправить реакцию')));
+                }
+              }),
         if (!retracted)
           ListTile(
               leading: Icon(Icons.reply_rounded,

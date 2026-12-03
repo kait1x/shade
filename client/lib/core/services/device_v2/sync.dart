@@ -45,6 +45,17 @@ class V2MessageView {
   final bool isImage;
   final Uint8List? imageData;
   final bool mediaPending;
+  final String? mediaMime;
+  final String? mediaId;
+  final String? myReaction;
+  final String? peerReaction;
+  bool get isVoice => isVoiceMime(mediaMime);
+  String get reactionRef => mediaId == null ? ref : 'media:$mediaId';
+  String get preview => isVoice
+      ? 'Голосовое сообщение'
+      : isImage || mediaPending
+          ? 'Фото'
+          : text;
   final List<String> chunkRefs;
   Iterable<String> get refs => chunkRefs.isEmpty ? [ref] : chunkRefs;
 
@@ -62,6 +73,10 @@ class V2MessageView {
     this.isImage = false,
     this.imageData,
     this.mediaPending = false,
+    this.mediaMime,
+    this.mediaId,
+    this.myReaction,
+    this.peerReaction,
     this.chunkRefs = const [],
     required this.status,
     this.statusLabel,
@@ -170,7 +185,8 @@ abstract class V2SyncService {
 
   /// Отправка с долговечной очередью: сетевой сбой не теряет сообщение.
   Future<String> send(String peer, String text, {Map<String, dynamic>? reply});
-  Future<void> sendImage(String peer, List<int> bytes);
+  Future<void> sendImage(String peer, List<int> bytes,
+      {String mime = 'image/jpeg'});
   Future<void> confirmContact(String peer, String? genesisDigest);
   Future<bool> peerUpgradeBlocked(String peer);
   Future<void> markRead(List<String> refs);
@@ -402,8 +418,13 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
     }
     final plain = await _repository.crypto.decryptData(payload, key);
     final decoded = decodePayload(plain);
-    final isImage = decoded['media'] != null;
-    final text = isImage ? 'Фото' : decoded['text'] as String? ?? '';
+    final media = decoded['media'] as Map?;
+    final isImage = media != null && !isVoiceMime(media['mime']);
+    final text = isImage
+        ? 'Фото'
+        : media != null
+            ? 'Голосовое сообщение'
+            : decoded['text'] as String? ?? '';
     if (!_disposed) {
       if (_previews.length >= 256 && !_previews.containsKey(peer)) {
         _previews.remove(_previews.keys.first);
@@ -431,7 +452,7 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
         END AS delivery_status
       FROM (SELECT DISTINCT peer FROM v2_messages) AS peers
       JOIN v2_messages AS m ON m.ref = (
-        SELECT ref FROM v2_messages WHERE peer = peers.peer
+        SELECT ref FROM v2_messages WHERE peer = peers.peer AND status != 'reaction'
         ORDER BY created_at DESC, ref DESC LIMIT 1
       )
     ''');
@@ -457,20 +478,25 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
       var lastIsImage = false;
       String? lastStatus;
 
-      if (pending.isNotEmpty) {
-        // Очередь важнее принятой истории: пользователь видит, что сообщение
-        // ещё не доставлено (queued/blocked), а не старый accepted-статус.
-        final entry = pending.last;
+      for (final entry in pending.reversed) {
         final message = entry['message'] as Map<String, dynamic>;
         final decoded = await _decodeOutboxMessage(message);
+        if (decoded['reaction'] != null) continue;
         lastAt = message['createdAt'] as int;
         lastMine = true;
-        lastIsImage = decoded['media'] != null;
-        lastText = lastIsImage ? 'Фото' : decoded['text'] as String? ?? '';
+        final media = decoded['media'] as Map?;
+        lastIsImage = media != null && !isVoiceMime(media['mime']);
+        lastText = lastIsImage
+            ? 'Фото'
+            : media != null
+                ? 'Голосовое сообщение'
+                : decoded['text'] as String? ?? '';
         lastStatus = _isBlockedCode(entry['lastError'] as String?)
             ? 'blocked'
             : 'queued';
-      } else {
+        break;
+      }
+      if (lastAt == null) {
         final row = latest[peer];
         if (row != null) {
           lastAt = row['created_at'] as int;
@@ -513,8 +539,53 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
   @override
   Future<List<V2MessageView>> conversation(String peer) async {
     final rows = await _repository.getMessages(peer);
+    final entries = <({
+      Map<String, dynamic> entry,
+      Map<String, dynamic> message,
+      Map<String, dynamic> decoded
+    })>[];
+    for (final entry in await _store.outboxAll()) {
+      if (entry['peer'] != peer) continue;
+      final message = entry['message'] as Map<String, dynamic>;
+      entries.add((
+        entry: entry,
+        message: message,
+        decoded: await _decodeOutboxMessage(message)
+      ));
+    }
+    final events =
+        <({String target, String? emoji, bool mine, int time, String ref})>[
+      for (final row in rows)
+        if (row['reaction'] is Map && row['status'] != 'retracted')
+          (
+            target: row['reaction']['target'] as String,
+            emoji: row['reaction']['emoji'] as String?,
+            mine: row['direction'] == 'out',
+            time: row['createdAt'] as int,
+            ref: row['ref'] as String
+          ),
+      for (final item in entries)
+        if (item.decoded['reaction'] is Map &&
+            !_isBlockedCode(item.entry['lastError'] as String?))
+          (
+            target: item.decoded['reaction']['target'] as String,
+            emoji: item.decoded['reaction']['emoji'] as String?,
+            mine: true,
+            time: item.message['createdAt'] as int,
+            ref: messageRef(item.message)
+          ),
+    ]..sort((a, b) {
+            final time = a.time.compareTo(b.time);
+            return time != 0 ? time : a.ref.compareTo(b.ref);
+          });
+    final ownReactions = <String, String?>{};
+    final peerReactions = <String, String?>{};
+    for (final event in events) {
+      (event.mine ? ownReactions : peerReactions)[event.target] = event.emoji;
+    }
     final views = <V2MessageView>[];
     for (final row in rows) {
+      if (row['reaction'] != null) continue;
       final mine = row['direction'] == 'out';
       final ref = row['ref'] as String;
       final String status;
@@ -525,6 +596,8 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
       } else {
         status = 'received';
       }
+      final mediaId = row['mediaId'] as String?;
+      final target = mediaId == null ? ref : 'media:$mediaId';
       views.add(V2MessageView(
         ref: ref,
         peer: peer,
@@ -535,18 +608,20 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
         isImage: row['isImage'] == true,
         imageData: row['imageData'] as Uint8List?,
         mediaPending: row['mediaPending'] == true,
+        mediaId: mediaId,
+        mediaMime: row['mediaMime'] as String?,
+        myReaction: ownReactions[target],
+        peerReaction: peerReactions[target],
         chunkRefs: (row['chunkRefs'] as List?)?.cast<String>() ?? const [],
         status: status,
       ));
     }
 
     // Долговечная очередь: запечатанные, но ещё не принятые сервером.
-    final entries = (await _store.outboxAll()).where((e) => e['peer'] == peer);
     final mediaParts = <String, List<Map<String, dynamic>>>{};
     final mediaStatus = <String, String>{};
-    for (final entry in entries) {
-      final message = entry['message'] as Map<String, dynamic>;
-      final decoded = await _decodeOutboxMessage(message);
+    for (final (:entry, :message, :decoded) in entries) {
+      if (decoded['reaction'] != null) continue;
       final status =
           _isBlockedCode(entry['lastError'] as String?) ? 'blocked' : 'queued';
       final media = decoded['media'];
@@ -568,6 +643,8 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
         peer: peer,
         mine: true,
         createdAt: message['createdAt'] as int,
+        myReaction: ownReactions[messageRef(message)],
+        peerReaction: peerReactions[messageRef(message)],
         text: decoded['text'] as String? ?? '',
         reply: decoded['reply'] as Map<String, dynamic>?,
         status: status,
@@ -587,8 +664,12 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
         mine: true,
         createdAt: first['createdAt'] as int,
         text: '',
-        isImage: assembled != null,
+        isImage: !isVoiceMime(first['media']['mime']),
         imageData: assembled,
+        mediaId: entry.key,
+        mediaMime: first['media']['mime'] as String,
+        myReaction: ownReactions['media:${entry.key}'],
+        peerReaction: peerReactions['media:${entry.key}'],
         mediaPending: assembled == null,
         chunkRefs: [for (final p in parts) p['ref'] as String],
         status: mediaStatus[entry.key] ?? 'queued',
@@ -683,9 +764,13 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
   }
 
   @override
-  Future<void> sendImage(String peer, List<int> bytes) {
+  Future<void> sendImage(String peer, List<int> bytes,
+      {String mime = 'image/jpeg'}) {
     final result = _sendQueue.then((_) async {
-      await _repository.queueMedia(peer, Uint8List.fromList(bytes));
+      if (isVoiceMime(mime) && (bytes.length < 128 || bytes.length > 2097152)) {
+        throw StateError('Некорректный размер голосового сообщения');
+      }
+      await _repository.queueMedia(peer, Uint8List.fromList(bytes), mime: mime);
       _emit();
       _scheduleSync();
     });

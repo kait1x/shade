@@ -27,6 +27,8 @@ import 'package:shade/core/theme/shade_theme.dart';
 import 'package:shade/core/widgets/avatar_view.dart';
 import 'package:shade/core/widgets/shade_logo.dart';
 import 'package:shade/core/widgets/shade_tab_dock.dart';
+import 'package:shade/core/services/device_v2/payload.dart';
+import 'package:shade/features/chats/presentation/widgets/chat_location_map.dart';
 import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 import 'package:shade/features/v2/presentation/v2_chat_screen.dart';
 import 'package:shade/features/v2/presentation/v2_chats_screen.dart';
@@ -146,7 +148,12 @@ class FakeSync implements V2SyncService {
   }
 
   @override
-  Future<void> sendImage(String peer, List<int> bytes) async {}
+  Future<void> sendImage(String peer, List<int> bytes,
+      {String mime = 'image/jpeg'}) async {
+    attachments.add((mime: mime, bytes: bytes));
+  }
+
+  final attachments = <({String mime, List<int> bytes})>[];
   @override
   Future<void> confirmContact(String peer, String? genesisDigest) async =>
       confirmed.add('$peer:$genesisDigest');
@@ -823,6 +830,80 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+      'Android composer sends a reaction, selected point and recorded voice',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final binary = tester.binding.defaultBinaryMessenger;
+    const permissions =
+        MethodChannel('flutter.baseflow.com/permissions/methods');
+    const media = MethodChannel('com.shade.app/chat_media');
+    final calls = <String>[];
+    final bytes = Uint8List(500);
+    binary.setMockMethodCallHandler(
+        permissions,
+        (call) async =>
+            {for (final permission in call.arguments as List) permission: 1});
+    binary.setMockMethodCallHandler(media, (call) async {
+      calls.add(call.method);
+      return call.method == 'voice.finish' ? bytes : null;
+    });
+    addTearDown(() {
+      binary.setMockMethodCallHandler(permissions, null);
+      binary.setMockMethodCallHandler(media, null);
+    });
+    final sync = FakeSync()
+      ..conversations['native_web'] = [
+        V2MessageView(
+            ref: 'ref',
+            peer: 'native_web',
+            mine: false,
+            createdAt: now,
+            text: 'Привет',
+            status: 'received'),
+      ];
+    await tester
+        .pumpWidget(_wrap(sync, const V2ChatScreen(peer: 'native_web')));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Привет'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Поставить реакцию 🔥'));
+    await tester.pumpAndSettle();
+    expect(decodePayload(sync.sent.single)['reaction'],
+        {'target': 'ref', 'emoji': '🔥'});
+
+    await tester.tap(find.byTooltip('Прикрепить фото'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Геопозиция'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ChatLocationMap));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Отправить точку'));
+    await tester.pumpAndSettle();
+    expect(chatCoordinates(sync.sent.last), (lat: 0.0, lon: 0.0));
+    expect(calls, isNot(contains('location.get')));
+    await tester.tap(find.text('Открыть карту'));
+    await tester.pumpAndSettle();
+    expect(calls, contains('location.open'));
+
+    await tester.tap(find.byTooltip('Голосовое сообщение'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Начать запись'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls, contains('voice.start'));
+    await tester.tap(find.text('Остановить'));
+    await tester.pumpAndSettle();
+    expect(calls, contains('voice.finish'));
+    await tester.tap(find.text('Отправить'));
+    await tester.pumpAndSettle();
+    expect(sync.attachments.single.mime, 'audio/mp4');
+    expect(sync.attachments.single.bytes, bytes);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('диалог: история, статусы, отправка, reply, typing/presence',
       (tester) async {

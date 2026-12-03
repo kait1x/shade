@@ -1,4 +1,4 @@
-import { AlphaClient, api, voiceMime } from './alpha-client.mjs';
+import { AlphaClient, api, projectChatReactions, voiceMime } from './alpha-client.mjs';
 import { listVaults, MIN_RECOVERY_PASSWORD_LENGTH, DEVICE_PIN_LENGTHS, validDevicePin } from './device_crypto.mjs';
 import { mergeReadMarks, readReadMarks, saveReadMarks } from './alpha-storage.mjs';
 import { b64, unb64, hash, genesisText, check } from './protocol/device-v2.mjs';
@@ -36,7 +36,7 @@ function announceIncoming() {
   if (!client.state || !client.session) return;
   let latest = null;
   for (const m of client.state.messages) {
-    if (m.from === client.session.account || m.from === selected || m.readAt) continue;
+    if (m.reaction || m.from === client.session.account || m.from === selected || m.readAt) continue;
     if (m.createdAt <= Math.max(ui.readUntil[m.from] ?? 0, toastShown.get(m.from) ?? 0)) continue;
     if (!latest || m.createdAt > latest.createdAt) latest = m;
   }
@@ -174,7 +174,7 @@ function openVoicePanel(title, elements, cleanup) {
 function recordVoice(account) {
   check(navigator.mediaDevices?.getUserMedia && typeof MediaRecorder === 'function',
     'В этом браузере запись голоса недоступна.');
-  const status = node('p', 'До 30 секунд. Сначала можно прослушать запись.');
+  const status = node('p', 'До 1 минуты. Сначала можно прослушать запись.');
   const meter = node('div', undefined, 'voice-meter');
   const elapsed = node('span', '0:00');
   meter.append(node('span', undefined, 'voice-dot'), node('span', 'Запись'), elapsed);
@@ -236,7 +236,7 @@ function recordVoice(account) {
         preview.hidden = send.hidden = false;
       };
       recorder.start();
-      timer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 30000);
+      timer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
       status.textContent = '';
       meter.hidden = false;
       const started = performance.now();
@@ -1391,6 +1391,7 @@ function renderNow() {
   const messageAccount = client.session.account;
   const mediaProjectionUnchanged = compactChat && projectedMessages === messageSource &&
     projectedAccount === messageAccount;
+  const reactions = mediaProjectionUnchanged ? null : projectChatReactions(messageSource, messageAccount);
   window.shadeReceive(JSON.stringify({
     account: messageAccount, selected, connection, connected,
     // D1: аддитивная проекция per-dialog routing (подписанный fetch журнала).
@@ -1407,8 +1408,9 @@ function renderNow() {
         ...meta(account) })),
     ],
     ...(mediaProjectionUnchanged ? { messagesUnchanged: true } : {
-      messages: messageSource.map(({ref,from,to,text,reply,createdAt,status,devices,media,readAt,chunkRefs}) =>
-        ({ref,from,to,text,reply,createdAt,status,devices,
+      messages: messageSource.filter(message => !message.reaction)
+        .map(({ref,from,to,text,reply,createdAt,status,devices,media,readAt,chunkRefs}) =>
+        ({ref,from,to,text,reply,createdAt,status,devices, ...reactions.get(ref),
           media: media && (compactChat || voiceMime(media.mime)) ? { mime: media.mime } : media,readAt,
           chunkRefs: media && chunkRefs ? chunkRefs.length : undefined})),
     }),
@@ -1590,6 +1592,7 @@ async function openApp() {
         }
         case 'position': ui.positions[data.account] = {offset:Math.max(0,data.offset),bottom:!!data.bottom}; saveUi(); break;
         case 'send': await client.send(data.account, data.text, data.reply || null); break;
+        case 'react': await client.react(data.account, data.ref, data.emoji); break;
         case 'sendMedia': await client.sendMedia(data.account, data.image, data.mime || 'image/jpeg'); break;
         case 'voice.record': recordVoice(data.account); break;
         case 'location.share': shareLocation(data.account); break;

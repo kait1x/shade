@@ -101,61 +101,65 @@ class _MessageInputState extends State<MessageInput> {
         context: context,
         sheetAnimationStyle: ShadeMotion.sheet(context),
         showDragHandle: true,
+        isScrollControlled: true,
         builder: (ctx) => SafeArea(
-            child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Поделиться моментом',
-                          style: TextStyle(
-                              fontSize: 21, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 8),
-                      Text('Сделайте снимок или выберите готовый.',
-                          style: TextStyle(
-                              fontSize: 13,
-                              color: context
-                                  .shadeColor(ShadeColors.textSecondary))),
-                      const SizedBox(height: 18),
-                      ListTile(
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16)),
-                          leading: Icon(Icons.camera_alt_outlined,
-                              color:
-                                  context.shadeColor(ShadeColors.violetLight)),
-                          title: const Text('Камера'),
-                          subtitle: const Text('Снять новое фото'),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.pop(ctx, ImageSource.camera)),
-                      ListTile(
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16)),
-                          leading: Icon(Icons.photo_library_outlined,
-                              color: context.shadeColor(ShadeColors.cyan)),
-                          title: const Text('Галерея'),
-                          subtitle: const Text('Выбрать с устройства'),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.pop(ctx, ImageSource.gallery)),
-                      if (widget.onVoiceRecord != null && _hasText)
-                        ListTile(
-                          leading: const Icon(Icons.mic_none_rounded),
-                          title: const Text('Голосовое сообщение'),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            widget.onVoiceRecord?.call();
-                          },
-                        ),
-                      if (widget.onShareLocation != null)
-                        ListTile(
-                          leading: const Icon(Icons.location_on_outlined),
-                          title: const Text('Геопозиция'),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            widget.onShareLocation?.call();
-                          },
-                        ),
-                    ]))));
+            child: SingleChildScrollView(
+                child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                    child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Поделиться моментом',
+                              style: TextStyle(
+                                  fontSize: 21, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 8),
+                          Text('Сделайте снимок или выберите готовый.',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  color: context
+                                      .shadeColor(ShadeColors.textSecondary))),
+                          const SizedBox(height: 18),
+                          ListTile(
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16)),
+                              leading: Icon(Icons.camera_alt_outlined,
+                                  color: context
+                                      .shadeColor(ShadeColors.violetLight)),
+                              title: const Text('Камера'),
+                              subtitle: const Text('Снять новое фото'),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () =>
+                                  Navigator.pop(ctx, ImageSource.camera)),
+                          ListTile(
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16)),
+                              leading: Icon(Icons.photo_library_outlined,
+                                  color: context.shadeColor(ShadeColors.cyan)),
+                              title: const Text('Галерея'),
+                              subtitle: const Text('Выбрать с устройства'),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () =>
+                                  Navigator.pop(ctx, ImageSource.gallery)),
+                          if (widget.onVoiceRecord != null && _hasText)
+                            ListTile(
+                              leading: const Icon(Icons.mic_none_rounded),
+                              title: const Text('Голосовое сообщение'),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                widget.onVoiceRecord?.call();
+                              },
+                            ),
+                          if (widget.onShareLocation != null)
+                            ListTile(
+                              leading: const Icon(Icons.location_on_outlined),
+                              title: const Text('Геопозиция'),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                widget.onShareLocation?.call();
+                              },
+                            ),
+                        ])))));
     if (source != null && mounted) await _getImage(source);
   }
 
