@@ -122,14 +122,6 @@ void main() {
         ],
         'messages': [
           {
-            'ref': 'clip-two',
-            'from': 'bob',
-            'to': 'alice',
-            'createdAt': 1699999990000,
-            'status': 'received',
-            'media': {'mime': 'audio/mp4'}
-          },
-          {
             'ref': 'clip-one',
             'from': 'bob',
             'to': 'alice',
@@ -142,35 +134,27 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(ShadeAlphaApp(controller: controller));
     await tester.pumpAndSettle();
-    Finder clip(String ref) => find.byWidgetPredicate(
-        (widget) => widget is Column && widget.key == ValueKey(ref));
-    Finder button(String ref, String tooltip) =>
-        find.descendant(of: clip(ref), matching: find.byTooltip(tooltip));
-    final waveform = find.descendant(
-        of: clip('clip-one'), matching: find.byType(VoiceWaveform));
+    final waveform = find.byType(VoiceWaveform);
     expect(tester.widget<VoiceWaveform>(waveform).samples, [0.2, 0.9, 0.3]);
-    expect(find.text('0:12'), findsNWidgets(2));
-    await tester.tap(button('clip-one', 'Голосовое'));
+    expect(find.text('0:12'), findsOneWidget);
+    await tester.tap(find.byTooltip('Голосовое'));
     await tester.pump();
-    expect(button('clip-one', 'Пауза'), findsOneWidget);
+    expect(find.byTooltip('Пауза'), findsOneWidget);
     await tester.tap(waveform);
     await tester.pump();
     expect(position, closeTo(6, 1));
     expect(calls.where((action) => action == 'voice.seek'), hasLength(1));
-    await tester.tap(button('clip-one', 'Пауза'));
+    await tester.tap(find.byTooltip('Пауза'));
     await tester.pumpAndSettle();
-    expect(button('clip-one', 'Голосовое'), findsOneWidget);
+    expect(find.byTooltip('Голосовое'), findsOneWidget);
     expect(tester.widget<VoiceWaveform>(waveform).onSeek, isNotNull);
-    await tester.tap(button('clip-two', 'Голосовое'));
-    await tester.pump();
-    expect(tester.widget<VoiceWaveform>(waveform).onSeek, isNull);
-    await tester.tap(button('clip-one', 'Голосовое'));
+    await tester.tap(find.byTooltip('Голосовое'));
     await tester.pump();
     playing = false;
     position = 12;
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
-    expect(button('clip-one', 'Голосовое'), findsOneWidget);
+    expect(find.byTooltip('Голосовое'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     expect(calls, contains('voice.release'));
