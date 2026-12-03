@@ -20,6 +20,7 @@ import { createAuthProof } from './auth-proof.js';
 import { createDeviceRegistry, operationDigest, legacyRoot } from './multidevice/registry.mjs';
 import { createV2Stickers } from './multidevice/v2-stickers.mjs';
 import { createFeed, isFeedOperation } from './multidevice/feed.mjs';
+import { createPublicHandles } from './multidevice/public-handles.mjs';
 import { createAdminServer } from './admin.mjs';
 import { check, ACCOUNT, verify, requestText, hash, manifestText, genesisText, verifyRotation, publicKey } from '../client/web/protocol/device-v2.mjs';
 import { alphaStore } from './multidevice/alpha-store.mjs';
@@ -42,7 +43,8 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
   vapidKeys = null, pushSender = null, pushAllowedHosts = null, androidPushSender = null,
   legacySource = null, guardFile = null, bridgeAckFile = null, reverseReplayFile = null, checkpointDir = null, checkpointKeep = 20,
   allowedOrigins = [], oauthAllowlist = [], handoffTtlMs = 60000,
-  recoverySessionMs = RECOVERY_SESSION_MS_MAX, compactSnapshots = true } = {}) {
+  recoverySessionMs = RECOVERY_SESSION_MS_MAX, compactSnapshots = true, publicHandleAssignments = {} } = {}) {
+  const publicHandles = createPublicHandles(publicHandleAssignments);
   check(dataDir && publicOrigin, 'Explicit alpha dataDir and publicOrigin required');
   const origin = new URL(publicOrigin);
   check(origin.origin === publicOrigin && (origin.protocol === 'https:' ||
@@ -284,6 +286,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     // (nickname-only) sessions carry no profile — email stays null for them.
     res.json({ authenticated: true, googleConfigured: provider.configured, account, vapidPublicKey, serverTime,
       email: typeof s.profile?.email === 'string' ? s.profile.email : null,
+      handle: account ? publicHandles.handleFor(account) : null,
       cloudRecoverySaved: Boolean(account && registry.hasRecoveryBackup(account)),
       directory: account ? registry.directory(account) : null });
   });
@@ -491,6 +494,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
   }));
   app.post('/api/v2/register', requireSession, denyRecovery, wrap(async (req, res) => {
     const { genesis, manifest, proofs, recoveryBackup } = req.body;
+    check(!publicHandles.reserved(genesis?.account), 'Account already exists');
     const result = await registry.register({ genesis, manifest, proofs, recoveryBackup, googleIdToken: req.alphaSid });
     res.json(result);
   }));
@@ -634,7 +638,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     }
     res.json({ nonce: registry.challenge(account, id, operation) });
   }));
-  const feed = createFeed({ registry, dataDir });
+  const feed = createFeed({ registry, dataDir, publicHandles });
   const room = (account, id) => `${account}:${id}`;
   app.post('/api/v2/operation', requireSession, wrap(async (req, res) => {
     const { op, body = null, auth } = req.body;
@@ -820,10 +824,14 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
         ? await registry.pushSubscribe(auth, checkSubscription(body))
         : await registry.pushUnsubscribe(auth);
     } else {
-      check(['users', 'directory', 'install'].includes(op), 'Unknown operation');
+      check(['users', 'directory', 'directory.by_id', 'install'].includes(op), 'Unknown operation');
       await registry.authorize(auth, await operationDigest(op, body));
       if (op === 'users') result = registry.list();
-      if (op === 'directory') result = registry.directory(body);
+      if (op === 'directory' || op === 'directory.by_id') {
+        check(op === 'directory.by_id' || body === auth.account ||
+          !publicHandles.transferred(body), 'Public handle reassigned');
+        result = registry.directory(body);
+      }
       if (op === 'install') {
         result = await registry.install(body.manifest, body.proofs || [], body.genesis || null);
         // First enrollment can also arrive through the generic install op.
@@ -838,7 +846,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
   }));
   // Verified v1 stickers/profiles business logic behind device-v2 auth only
   // (session + one-time device proof). Storage: encrypted alpha snapshot.
-  app.use('/api/v2', requireSession, denyRecovery, createV2Stickers({ registry, io, sessionAccount }));
+  app.use('/api/v2', requireSession, denyRecovery, createV2Stickers({ registry, io, sessionAccount, publicHandles }));
   // Socket events are wake-up hints only. Lost hints are repaired by signed
   // fetch on reconnect/foreground and periodic polling; receipt != socket emit.
   io.use(async (socket, next) => {
@@ -962,6 +970,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
       'Revoked or unknown device': [400, 'device_access_revoked'],
       'Stale device directory': [409, 'stale_message_directory'],
       'Expired message': [400, 'invalid_message_time'],
+      'Public handle reassigned': [409, 'public_handle_reassigned'],
     };
     const reason = Object.hasOwn(reasons, message) ? reasons[message] : null;
     const code = reason?.[0] ?? (/already|Stale|capacity|queue full|history limit/.test(message) ? 409 : 400);
@@ -1025,6 +1034,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const instance = await createAlphaServer({ androidPushSender, dataDir: process.env.ALPHA_DATA_DIR,
     storageSecret: process.env.ALPHA_STORAGE_SECRET, publicOrigin: process.env.ALPHA_PUBLIC_ORIGIN,
+    publicHandleAssignments: JSON.parse(process.env.ALPHA_PUBLIC_HANDLES || '{}'),
     clientId: process.env.ALPHA_GOOGLE_CLIENT_ID, clientSecret: process.env.ALPHA_GOOGLE_CLIENT_SECRET,
     // Optional read-only v1 bridge (staging copy; production only with owner
     // approval). ALPHA_V1_SECRET_ENV names an env var holding the v1 secret;

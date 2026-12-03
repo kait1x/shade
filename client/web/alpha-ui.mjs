@@ -1146,6 +1146,7 @@ function pairingOnboarding(account) {
 // фраза передаётся только как payload действия и нигде не сохраняется.
 let recoveryPackage = null, recoveryState = null, recoveryBusy = false;
 let cloudRecoverySaved = false;
+let publicHandle;
 function projectRecovery(patch) {
   recoveryState = { ...(recoveryState || {}), ...patch };
   if (window.shadeReceive) window.shadeReceive(JSON.stringify({ mode: 'recovery', recovery: recoveryState }));
@@ -1383,7 +1384,7 @@ function renderNow() {
       }
       return {};
     }
-    return { name: cached.name, avatarDigest: cached.digest, frame: cached.frame };
+    return { name: cached.name, handle: cached.handle, avatarDigest: cached.digest, frame: cached.frame };
   };
   const messageSource = client.state.messages;
   const messageAccount = client.session.account;
@@ -1418,6 +1419,7 @@ function renderNow() {
       revision: client.state.profile?.avatarRevision || 0,
       canSaveRecovery: Boolean(client.state.backup && !client.state.own.genesis.legacy),
       cloudRecoverySaved,
+      handle: publicHandle === undefined ? client.session.account : publicHandle,
     },
     typing: client.typingUntil || {},
     presence: client.presence || {},
@@ -1484,8 +1486,9 @@ function hostFlutter() {
 function flutterReady() { flutterLoading?.remove(); flutterLoading = null; }
 async function openApp() {
   api('/api/session').then(status => {
-    if (status.account === client.session?.account && status.cloudRecoverySaved) {
-      cloudRecoverySaved = true;
+    if (status.account === client.session?.account) {
+      cloudRecoverySaved = status.cloudRecoverySaved === true;
+      publicHandle = status.handle;
       render();
     }
   }).catch(() => {});
@@ -1538,8 +1541,11 @@ async function openApp() {
         case 'find': {
           // Новый разговор: цепь манифестов проверяется от genesis, контакт
           // закрепляется автоматически (TOFU); чат открыт, отправлять можно сразу.
-          const account = String(data.account ?? '').trim().replace(/^@/, '').toLowerCase();
-          if (!/^[a-z0-9_]{3,32}$/.test(account)) throw Error('Некорректный никнейм');
+          const handle = String(data.account ?? '').trim().replace(/^@/, '').toLowerCase();
+          if (!/^[a-z0-9_]{3,32}$/.test(handle)) throw Error('Некорректный никнейм');
+          const search = await client.operation('feed.people', { query: handle });
+          const account = Object.hasOwn(search, 'exact') ? search.exact : handle;
+          if (!account) throw Error('Аккаунт с таким никнеймом не найден');
           if (account !== client.session.account) await client.tofuContact(account);
           selected = account; ui.selected = selected; saveUi(); render();
           client.watchPeer(selected, true);

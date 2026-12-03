@@ -21,11 +21,13 @@ import 'v2_providers.dart';
 
 class PublicProfile {
   final String name;
+  final String? handle;
   final AvatarFrame frame;
   final Uint8List? image;
   final int revision;
-  PublicProfile(Map<String, dynamic> json)
-      : name = json['displayName'] as String? ?? '',
+  PublicProfile(Map<String, dynamic> json, String account)
+      : handle = json.containsKey('handle') ? json['handle'] as String? : account,
+        name = json['displayName'] as String? ?? '',
         frame = AvatarFrame.values.firstWhere((f) => f.name == json['frame'],
             orElse: () => AvatarFrame.none),
         image = json['image'] is String
@@ -51,6 +53,11 @@ class V2Social implements StickerBackend {
           id: repo.session.id,
           privateKey: repo.session.signingPrivateKey);
 
+  Future<String?> resolveHandle(String handle) async {
+    final result = await feed('feed.people', {'query': handle}) as Map;
+    return result.containsKey('exact') ? result['exact'] as String? : handle;
+  }
+
   static Widget feedAvatar(String account, double size) => Consumer(
         builder: (context, ref, _) {
           final profile = ref.watch(publicProfileProvider(account)).valueOrNull;
@@ -72,12 +79,12 @@ class V2Social implements StickerBackend {
       } catch (_) {
         // A local cache failure must not hide the profile returned by the relay.
       }
-      return PublicProfile(data);
+      return PublicProfile(data, name);
     } catch (_) {
       final cached =
           await database.readAvatarProfile(repo.account, origin, name);
       if (cached == null) rethrow;
-      return PublicProfile(cached);
+      return PublicProfile(cached, name);
     }
   }
 
@@ -174,14 +181,16 @@ final v2SocialProvider = Provider<V2Social?>((ref) {
       ? null
       : V2Social(repo, ref.read(databaseServiceProvider));
 });
-final v2EmailProvider = FutureProvider.autoDispose<String?>((ref) async {
+final v2PublicSessionProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>?>((ref) async {
   final social = ref.watch(v2SocialProvider);
   if (social == null) return null;
   final session = await social.repo.transport.session();
-  return session['account'] == social.repo.account
-      ? session['email'] as String?
-      : null;
+  return session['account'] == social.repo.account ? session : null;
 });
+
+final v2EmailProvider = Provider.autoDispose<AsyncValue<String?>>((ref) =>
+    ref.watch(v2PublicSessionProvider).whenData((data) => data?['email'] as String?));
 
 final publicProfileProvider = FutureProvider.autoDispose
     .family<PublicProfile?, String>((ref, name) async {
@@ -319,8 +328,10 @@ class _PeerProfileState extends ConsumerState<PeerProfile> {
               Text(profile?.name.isNotEmpty == true ? profile!.name : '@$peer',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.headlineSmall),
-              if (profile?.name.isNotEmpty == true)
-                Center(child: SelectableText('@$peer')),
+              if (profile?.handle case final String handle)
+                Center(child: SelectableText('@$handle'))
+              else if (profile != null)
+                const Center(child: Text('Публичный ник не назначен')),
               if (result.hasError)
                 TextButton(
                     onPressed: () =>

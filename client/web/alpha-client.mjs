@@ -300,13 +300,21 @@ export class AlphaClient extends EventTarget {
       await this.save({ ...this.state, own, registered: true });
     }
   }
+  async directory(account) {
+    try {
+      return await this.operation('directory.by_id', account);
+    } catch (error) {
+      if (error.message !== 'operation_rejected') throw error;
+      return this.operation('directory', account);
+    }
+  }
   async users() { return this.operation('users'); }
   // history.transfer (SYNC_PLAN §5.2): записи истории шифруются ключом ЦЕЛЕВОГО
   // устройства (OAEP-конверт), сервер видит только ciphertext и не учитывает
   // пакеты в receipts/очередях. Id пакета детерминирован (record id + seq) —
   // повторная отправка идемпотентна; курсор и ack — на принимающей стороне.
   async transferHistory(toDevice, records, onProgress = () => {}) {
-    const directory = await this.operation('directory', this.session.account);
+    const directory = await this.directory(this.session.account);
     const target = directory.history.at(-1).devices.find(d => d.id === toDevice);
     check(target, 'Целевое устройство отсутствует в каталоге');
     let sent = 0;
@@ -328,7 +336,7 @@ export class AlphaClient extends EventTarget {
   // Android imports the same signed record format used between two phones.
   async transferSavedHistory(toDevice) {
     const account = this.session.account;
-    const directory = await this.verifyDirectory(await this.operation('directory', account), this.state.own);
+    const directory = await this.verifyDirectory(await this.directory(account), this.state.own);
     const target = directory.history.at(-1).devices.find(d => d.id === toDevice);
     check(target && target.id !== this.session.id, 'Выберите другое подключённое устройство');
     const snapshot = this.state.messages.slice();
@@ -416,7 +424,7 @@ export class AlphaClient extends EventTarget {
   // сервер её не передаёт, поэтому переносим из закреплённого контакта.
   async inspectContact(account) {
     const pinned = contact(this.state, account);
-    const directory = await this.verifyDirectory(await this.operation('directory', account), pinned);
+    const directory = await this.verifyDirectory(await this.directory(account), pinned);
     check(directory.genesis.account === account, 'Сервер вернул другой аккаунт');
     if (pinned?.trust) directory.trust = pinned.trust;
     return directory;
@@ -798,7 +806,7 @@ export class AlphaClient extends EventTarget {
       await api('/api/v2/session/device', { account, id, nonce,
         proof: await sign(requestText(account, id, nonce, operation), this.session.signing) });
       // The relay's directory must be exactly the account the user approved.
-      const directory = await this.operation('directory', account);
+      const directory = await this.directory(account);
       check(await hash(genesisText(directory.genesis)) === verified.genesisDigest,
         'Каталог сервера не совпадает с подтверждённым аккаунтом');
       const own = await this.verifyDirectory(directory, null);
@@ -863,7 +871,7 @@ export class AlphaClient extends EventTarget {
         proof: await sign(requestText(account, session.id, deviceNonce, devOp), session.signing) });
       // 7) Каталог уже device-сессией: полная проверка цепочки, genesis и ростера.
       this.vault = vault; this.session = session;
-      const fresh = await this.operation('directory', account);
+      const fresh = await this.directory(account);
       check(await hash(genesisText(fresh.genesis)) === await hash(genesisText(genesis)),
         'Каталог сервера не совпадает с recovery-пакетом');
       const own = await this.verifyDirectory(fresh, null);
@@ -995,7 +1003,7 @@ export class AlphaClient extends EventTarget {
             // (цепь проверяется от genesis), чтобы ответ не требовал ручной сверки.
             // Сбой проверки — честный пропуск сообщения, как раньше.
             try {
-              const directory = await this.verifyDirectory(await this.operation('directory', peer), null);
+              const directory = await this.verifyDirectory(await this.directory(peer), null);
               check(directory.genesis.account === peer, 'Сервер вернул другой аккаунт');
               putContact(next, peer, { ...directory, trust: 'tofu' });
             } catch { this.unverified.push(peer); continue; }
@@ -1111,6 +1119,7 @@ export class AlphaClient extends EventTarget {
     if (cached && !this.peerMetaDirty.has(account) && Date.now() - cached.at < 300000) return cached;
     const data = await this.peerProfile(account);
     const meta = { name: data.displayName || '', digest: await hash(data.image || ''),
+      handle: Object.hasOwn(data, 'handle') ? data.handle : account,
       frame: ['none', 'minimal', 'silver', 'graphite'].includes(data.frame) ? data.frame : 'none',
       image: typeof data.image === 'string' ? data.image : null,
       imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : null, at: Date.now() };

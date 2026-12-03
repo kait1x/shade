@@ -36,7 +36,8 @@ function avatarFields(settings,user,name) {
     // Explicit null hides the Google photo even after a new Google sign-in.
     imageUrl:custom ? null : (user.avatarUrl || null),
     frame:owns ? (settings.avatarFrame || 'none') : 'none', revision:settings.avatarRevision || 0,
-    displayName:settings.displayName || user.displayName || name};
+    displayName:settings.displayName || user.displayName || name,
+    ...(Object.hasOwn(user, 'handle') ? {handle:user.handle} : {})};
 }
 // Reused nicknames must never inherit a deleted account's private photo.
 const avatarOwner = user => createHash('sha256').update(user.publicKey || '').digest('hex');

@@ -1569,7 +1569,11 @@ class _Profile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = controller.account;
+    final handle = controller.profile.containsKey('handle')
+        ? controller.profile['handle'] as String?
+        : controller.account;
+    final publicTag = handle == null ? 'Публичный ник не назначен' : '@$handle';
+    final name = handle ?? controller.account;
     final visibleName = displayName.isNotEmpty
         ? displayName
         : name.isEmpty
@@ -1648,7 +1652,7 @@ class _Profile extends StatelessWidget {
                               'Скопировать',
                               () async {
                                 await Clipboard.setData(
-                                  ClipboardData(text: '@${controller.account}'),
+                                  ClipboardData(text: publicTag),
                                 );
                                 if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
@@ -1685,7 +1689,7 @@ class _Profile extends StatelessWidget {
                           ),
                           ListTile(
                             leading: const Icon(Icons.alternate_email_rounded),
-                            title: Text('@${controller.account}'),
+                            title: Text(publicTag),
                             subtitle: const Text('Имя пользователя'),
                           ),
                           if (controller.email != null) ...[
@@ -2163,8 +2167,11 @@ class _PeerProfile extends StatelessWidget {
                       ListTile(
                           leading: const Icon(Icons.copy_rounded),
                           title: const Text('Копировать ник'),
+                          enabled: c.peerHandle(peer) != null,
                           onTap: () async {
-                            await Clipboard.setData(ClipboardData(text: peer));
+                            final handle = c.peerHandle(peer);
+                            if (handle == null) return;
+                            await Clipboard.setData(ClipboardData(text: '@$handle'));
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(

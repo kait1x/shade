@@ -45,6 +45,7 @@ class ShadeFeed extends StatefulWidget {
 
 class _ShadeFeedState extends State<ShadeFeed> {
   final _posts = <Map<String, dynamic>>[];
+  String? _authorHandle;
   final _busy = <String>{};
   Map<String, dynamic>? _next;
   int _loadVersion = 0;
@@ -85,6 +86,9 @@ class _ShadeFeedState extends State<ShadeFeed> {
         _posts.addAll(rows.where((post) => seen.add(post['id'])));
         _next = (result['next'] as Map?)?.cast<String, dynamic>();
         _following = result['following'] == true;
+        _authorHandle = result.containsKey('handle')
+            ? result['handle'] as String?
+            : widget.author;
       });
     } catch (_) {
       if (mounted && version == _loadVersion) setState(() => _failed = true);
@@ -194,7 +198,7 @@ class _ShadeFeedState extends State<ShadeFeed> {
       if (author != null)
         ListTile(
           leading: _avatar(author, 44),
-          title: Text('@$author'),
+          title: Text(_handleLabel(_authorHandle, author, pending: _loading)),
           subtitle: const Text('Публикации'),
           trailing: _own
               ? null
@@ -327,7 +331,9 @@ class _PostCardState extends State<_PostCard> {
           ListTile(
             onTap: widget.onAuthor,
             leading: widget.avatar,
-            title: Text('@$author'),
+            title: Text(_handleLabel(
+                post.containsKey('handle') ? post['handle'] as String? : author,
+                author)),
             subtitle: Text(
                 '${locale.formatShortDate(time)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(time))}'),
             trailing: widget.onDelete == null
@@ -528,6 +534,13 @@ class _PostComposerState extends State<_PostComposer> {
       );
 }
 
+String _handleLabel(String? handle, String account, {bool pending = false}) {
+  if (handle != null) return '@$handle';
+  return pending ? 'Профиль' : 'Прежний аккаунт ($account)';
+}
+
+typedef _Person = ({String account, String handle});
+
 class _FindAuthor extends StatefulWidget {
   const _FindAuthor({required this.request});
   final FeedRequest request;
@@ -537,11 +550,19 @@ class _FindAuthor extends StatefulWidget {
 
 class _FindAuthorState extends State<_FindAuthor> {
   final _query = TextEditingController();
-  late Future<List<String>> _results = _find('');
+  late Future<List<_Person>> _results = _find('');
 
-  Future<List<String>> _find(String query) async {
+  Future<List<_Person>> _find(String query) async {
     final result = await widget.request('feed.people', {'query': query}) as Map;
-    return (result['accounts'] as List).cast<String>();
+    final people = result['people'] as List?;
+    if (people == null) {
+      return (result['accounts'] as List).cast<String>()
+          .map((account) => (account: account, handle: account)).toList();
+    }
+    return people.cast<Map>().map((person) => (
+      account: person['account'] as String,
+      handle: person['handle'] as String,
+    )).toList();
   }
 
   @override
@@ -576,7 +597,7 @@ class _FindAuthorState extends State<_FindAuthor> {
                       icon: const Icon(Icons.search))),
             ),
             Expanded(
-                child: FutureBuilder<List<String>>(
+                child: FutureBuilder<List<_Person>>(
               future: _results,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
@@ -590,11 +611,11 @@ class _FindAuthorState extends State<_FindAuthor> {
                 return ListView.builder(
                     itemCount: accounts.length,
                     itemBuilder: (context, index) {
-                      final account = accounts[index];
+                      final person = accounts[index];
                       return ListTile(
-                          leading: AvatarView(name: account, size: 36),
-                          title: Text('@$account'),
-                          onTap: () => Navigator.pop(context, account));
+                          leading: AvatarView(name: person.handle, size: 36),
+                          title: Text('@${person.handle}'),
+                          onTap: () => Navigator.pop(context, person.account));
                     });
               },
             )),

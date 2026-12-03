@@ -45,6 +45,15 @@ class AlphaController extends ChangeNotifier {
       Map<String, dynamic>.from(data['typing'] as Map? ?? {});
   Map<String, dynamic> get presence =>
       Map<String, dynamic>.from(data['presence'] as Map? ?? {});
+  String? peerHandle(String account) {
+    for (final peer in peers) {
+      if (peer['account'] == account && peer.containsKey('handle')) {
+        return peer['handle'] as String?;
+      }
+    }
+    return account;
+  }
+
   String peerName(String account) {
     if (account == this.account) return 'Избранное';
     final peer = peers

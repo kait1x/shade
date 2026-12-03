@@ -21,7 +21,7 @@ const project = (post, viewer) => ({
 
 export const isFeedOperation = op => operations.has(op);
 
-export function createFeed({ registry, dataDir }) {
+export function createFeed({ registry, dataDir, publicHandles }) {
   const directory = path.join(dataDir, 'feed-photos');
   const photoPath = id => path.join(directory, id + '.jpg');
   const enrolled = account => {
@@ -51,8 +51,12 @@ export function createFeed({ registry, dataDir }) {
       case 'feed.people': {
         const query = body?.query;
         check(typeof query === 'string' && /^[a-z0-9_]{0,32}$/.test(query), 'Invalid feed search');
-        return { accounts: registry.list().map(user => user.account)
-          .filter(account => account !== viewer && account.includes(query)).sort().slice(0, 25) };
+        const accounts = registry.list().map(user => user.account);
+        const people = accounts.map(account => ({ account, handle: publicHandles.handleFor(account) }))
+          .filter(person => person.account !== viewer && person.handle?.includes(query))
+          .sort((a, b) => a.handle.localeCompare(b.handle)).slice(0, 25);
+        return { accounts: people.map(person => person.account), people,
+          exact: query ? publicHandles.resolve(query, accounts) : null };
       }
       case 'feed.list': {
         const state = snapshot();
@@ -69,7 +73,8 @@ export function createFeed({ registry, dataDir }) {
         const page = rows.slice(0, PAGE_SIZE);
         const last = page.at(-1);
         return {
-          posts: page.map(post => project(post, viewer)),
+          posts: page.map(post => ({ ...project(post, viewer), handle: publicHandles.handleFor(post.author) })),
+          handle: author === null ? null : publicHandles.handleFor(author),
           following: author && follows(state, viewer, author),
           next: rows.length > PAGE_SIZE ? { createdAt: last.createdAt, id: last.id } : null
         };

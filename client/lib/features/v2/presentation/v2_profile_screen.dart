@@ -64,8 +64,14 @@ class _ProfileBody extends ConsumerWidget {
     final email = ref.watch(v2EmailProvider).asData?.value;
     final remote =
         ref.watch(publicProfileProvider(profile.account)).valueOrNull;
-    final handle = '@${profile.account}';
-    final name = profile.account;
+    final session = ref.watch(v2PublicSessionProvider).valueOrNull;
+    final publicName = session?.containsKey('handle') == true
+        ? session!['handle'] as String?
+        : profile.account;
+    final handle = publicName == null
+        ? 'Публичный ник не назначен'
+        : '@$publicName';
+    final name = publicName ?? profile.account;
     final visibleName = remote?.name.isNotEmpty == true
         ? remote!.name
         : name.isEmpty

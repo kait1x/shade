@@ -412,11 +412,18 @@ class AlphaTransport {
   Future<Map<String, dynamic>> directory(String targetAccount,
           {required String account,
           required String id,
-          required String privateKey}) async =>
-      await operation('directory', targetAccount,
-          account: account,
-          id: id,
-          privateKey: privateKey) as Map<String, dynamic>;
+          required String privateKey}) async {
+    try {
+      return await operation('directory.by_id', targetAccount,
+          account: account, id: id, privateKey: privateKey)
+          as Map<String, dynamic>;
+    } on AlphaTransportException catch (error) {
+      if (error.code != 'operation_rejected') rethrow;
+      return await operation('directory', targetAccount,
+          account: account, id: id, privateKey: privateKey)
+          as Map<String, dynamic>;
+    }
+  }
 
   Future<List<dynamic>> users(
           {required String account,

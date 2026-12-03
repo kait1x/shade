@@ -11,7 +11,7 @@ import { operationDigest } from './registry.mjs';
 const require = createRequire(import.meta.url);
 const { installStickers } = require('../stickers.js');
 
-export function createV2Stickers({ registry, io, sessionAccount }) {
+export function createV2Stickers({ registry, io, sessionAccount, publicHandles }) {
   const router = express.Router();
   // Live view of enrolled v2 accounts; avatarOwner binds to the immutable root.
   const users = {
@@ -20,7 +20,9 @@ export function createV2Stickers({ registry, io, sessionAccount }) {
     },
     get(name) {
       const dir = registry.directory(name);
-      return { publicKey: dir.root, displayName: null, avatarUrl: null };
+      const handle = publicHandles ? publicHandles.handleFor(name) : name;
+      return { publicKey: dir.root, handle,
+        displayName: handle ?? `Прежний аккаунт (${name})`, avatarUrl: null };
     }
   };
   const initial = new Map(Object.entries(registry.exportSnapshot().stickers || {}));

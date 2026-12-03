@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
-import { fixture, identity, operation, register } from './helpers/alpha-fixture.mjs';
+import { sealMessage, openMessage } from '../../client/web/device_crypto.mjs';
+import { fixture, identity, operation, register, trust } from './helpers/alpha-fixture.mjs';
 
 test('open profiles, following, paginated posts, photos and likes survive a relay restart', async t => {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'shade-feed-'));
@@ -82,4 +83,47 @@ test('open profiles, following, paginated posts, photos and likes survive a rela
   await author('feed.delete', {id});
   await reader('feed.photo', {id}, 400);
   assert.equal((await reader('feed.list', {author: 'feed_alice', before: first.next})).posts.length, 1);
+});
+
+test('public handle resolves to its new owner without changing either signed directory', async t => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'shade-handles-'));
+  const storageSecret = randomBytes(32).toString('hex');
+  let relay = await fixture({ dataDir, storageSecret });
+  t.after(async () => {
+    await relay.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const old = await identity('old_handle');
+  const owner = await identity('new_owner');
+  await register(relay, old, await relay.login('synthetic-old-handle-google'));
+  await register(relay, owner, await relay.login('synthetic-new-owner-google'));
+  await relay.close();
+  relay = await fixture({ dataDir, storageSecret,
+    publicHandleAssignments: { old_handle: null, new_owner: 'old_handle' } });
+  const cookie = await relay.login('synthetic-new-owner-google');
+  const search = await operation(relay, owner, cookie, 'feed.people', { query: 'old_handle' });
+  assert.equal(search.response.status, 200);
+  assert.equal(search.result.exact, 'new_owner');
+  assert.deepEqual(search.result.people, []);
+  const oldCookie = await relay.login('synthetic-old-handle-google');
+  const publicSearch = await operation(relay, old, oldCookie, 'feed.people', { query: 'old_handle' });
+  assert.deepEqual(publicSearch.result.people, [{ account: 'new_owner', handle: 'old_handle' }]);
+  assert.equal((await relay.request('/api/session', undefined, cookie)).result.handle, 'old_handle');
+  assert.equal((await relay.request('/api/session', undefined, oldCookie)).result.handle, null);
+  const retiredName = await operation(relay, owner, cookie, 'feed.people', { query: 'new_owner' });
+  assert.equal(retiredName.result.exact, null);
+  const legacyLookup = await operation(relay, owner, cookie, 'directory', 'old_handle');
+  assert.equal(legacyLookup.response.status, 409);
+  assert.equal(legacyLookup.result.error, 'public_handle_reassigned');
+  const oldDirectory = await operation(relay, owner, cookie, 'directory.by_id', 'old_handle');
+  const newDirectory = await operation(relay, owner, cookie, 'directory.by_id', 'new_owner');
+  assert.equal(oldDirectory.result.genesis.account, 'old_handle');
+  assert.equal(newDirectory.result.genesis.account, 'new_owner');
+  assert.notEqual(oldDirectory.result.root, newDirectory.result.root);
+  const message = await sealMessage('Existing chat after the handle transfer',
+    newDirectory.result.history, oldDirectory.result.history, owner.session, trust(owner, old));
+  assert.equal((await operation(relay, owner, cookie, 'send', message)).result.accepted, true);
+  const inbox = await operation(relay, old, oldCookie, 'fetch');
+  assert.equal(await openMessage(inbox.result[0], old.session, trust(owner, old)),
+    'Existing chat after the handle transfer');
 });

@@ -343,14 +343,27 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
                                   error = '';
                                 });
                                 try {
-                                  if (peer !=
-                                      ref.read(v2SyncProvider)?.account) {
+                                  final social = ref.read(v2SocialProvider);
+                                  final account = social == null
+                                      ? peer
+                                      : await social.resolveHandle(peer);
+                                  if (account == null) {
+                                    if (ctx.mounted) {
+                                      setDialogState(() {
+                                        busy = false;
+                                        error = 'Аккаунт с таким никнеймом не найден.';
+                                      });
+                                    }
+                                    return;
+                                  }
+                                  if (!ctx.mounted) return;
+                                  if (account != ref.read(v2SyncProvider)?.account) {
                                     await ref
                                         .read(v2ChatListProvider.notifier)
-                                        .addContact(peer,
+                                        .addContact(account,
                                             digest.isEmpty ? null : digest);
                                   }
-                                  if (ctx.mounted) Navigator.pop(ctx, peer);
+                                  if (ctx.mounted) Navigator.pop(ctx, account);
                                 } catch (e) {
                                   if (!ctx.mounted) return;
                                   setDialogState(() {
