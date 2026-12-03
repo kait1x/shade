@@ -11,6 +11,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../feed/shade_feed.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:go_router/go_router.dart';
@@ -35,6 +36,7 @@ import 'v2_enrollment_route.dart';
 import 'v2_profile_screen.dart';
 import 'v2_main_tabs.dart';
 import 'v2_settings_screen.dart';
+import 'v2_social.dart';
 
 /// Модели проекций sync-слоя доступны экранам через единый импорт провайдеров.
 export 'package:shade/core/services/device_v2/sync.dart';
@@ -579,6 +581,22 @@ final v2RouterProvider = Provider<GoRouter>((ref) {
             GoRoute(
                 path: '/profile',
                 builder: (context, state) => const V2ProfileScreen()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+                path: '/feed',
+                builder: (context, state) => Consumer(
+                      builder: (context, ref, _) {
+                        final social = ref.watch(v2SocialProvider);
+                        if (social == null) return const SizedBox.shrink();
+                        return ShadeFeed(
+                            key: ValueKey(social.repo.account),
+                            viewer: social.repo.account,
+                            request: social.feed,
+                            avatar: V2Social.feedAvatar,
+                            bottomPadding: 92);
+                      },
+                    )),
           ]),
         ],
       ),

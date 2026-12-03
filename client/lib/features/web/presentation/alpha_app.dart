@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import '../../feed/shade_feed.dart';
 import 'package:flutter/services.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 import 'package:shade/core/widgets/avatar_view.dart';
@@ -151,11 +152,13 @@ class _Shell extends StatefulWidget {
 
 class _ShellState extends State<_Shell> {
   bool profile = false;
+  bool feed = false;
   bool settings = false;
   bool peerProfile = false;
   // Экран «Новый разговор» живёт в той же оболочке, что и профили.
   bool newChat = false;
   void openNewChat() => setState(() {
+        feed = false;
         profile = false;
         settings = false;
         peerProfile = false;
@@ -169,36 +172,49 @@ class _ShellState extends State<_Shell> {
       final showDock = !wide &&
           !newChat &&
           !peerProfile &&
-          c.selected == null &&
+          (feed || c.selected == null) &&
           MediaQuery.viewInsetsOf(context).bottom == 0;
       void selectTab(int index) => setState(() {
             settings = index == 1;
             profile = index == 2;
+            feed = index == 3;
           });
-      final right = settings
-          ? _Profile(
-              controller: c, settingsOnly: true, close: () => selectTab(0))
-          : newChat
-              ? _NewChat(
-                  controller: c, close: () => setState(() => newChat = false))
-              : profile
-                  ? _Profile(
+      final right = feed
+          ? ShadeFeed(
+              key: ValueKey(c.account),
+              viewer: c.account,
+              request: c.dispatch,
+              avatar: _feedAvatar(c),
+              bottomPadding: wide ? 24 : 92)
+          : settings
+              ? _Profile(
+                  controller: c, settingsOnly: true, close: () => selectTab(0))
+              : newChat
+                  ? _NewChat(
                       controller: c,
-                      showSettings: wide,
-                      close: () => setState(() => profile = false))
-                  : peerProfile && c.selected != null
-                      ? _PeerProfile(
+                      close: () => setState(() => newChat = false))
+                  : profile
+                      ? _Profile(
                           controller: c,
-                          peer: c.selected!,
-                          openChat: () => setState(() => peerProfile = false))
-                      : _Conversation(
-                          key: ValueKey(c.selected),
-                          controller: c,
-                          back: () => c.act('back', {'account': c.selected}),
-                          openPeer: () => setState(() => peerProfile = true));
+                          showSettings: wide,
+                          close: () => setState(() => profile = false))
+                      : peerProfile && c.selected != null
+                          ? _PeerProfile(
+                              controller: c,
+                              peer: c.selected!,
+                              openChat: () =>
+                                  setState(() => peerProfile = false))
+                          : _Conversation(
+                              key: ValueKey(c.selected),
+                              controller: c,
+                              back: () =>
+                                  c.act('back', {'account': c.selected}),
+                              openPeer: () =>
+                                  setState(() => peerProfile = true));
       return PopScope(
           canPop: c.selected == null &&
               !profile &&
+              !feed &&
               !settings &&
               !peerProfile &&
               !newChat,
@@ -208,7 +224,7 @@ class _ShellState extends State<_Shell> {
                 setState(() => newChat = false);
               } else if (peerProfile) {
                 setState(() => peerProfile = false);
-              } else if (profile || settings) {
+              } else if (profile || settings || feed) {
                 selectTab(0);
               } else {
                 c.act('back', {'account': c.selected});
@@ -219,11 +235,14 @@ class _ShellState extends State<_Shell> {
               extendBody: showDock,
               bottomNavigationBar: showDock
                   ? ShadeTabDock(
-                      selectedIndex: settings
-                          ? 1
-                          : profile
-                              ? 2
-                              : 0,
+                      showFeed: true,
+                      selectedIndex: feed
+                          ? 3
+                          : settings
+                              ? 1
+                              : profile
+                                  ? 2
+                                  : 0,
                       onSelected: selectTab)
                   : null,
               body: SafeArea(
@@ -239,13 +258,16 @@ class _ShellState extends State<_Shell> {
                                           controller: c,
                                           newChat: openNewChat,
                                           openChat: () => setState(() {
+                                                feed = false;
                                                 profile = false;
                                                 settings = false;
                                                 peerProfile = false;
                                                 newChat = false;
                                               }),
+                                          openFeed: () => selectTab(3),
                                           profile: () => setState(() {
                                                 settings = false;
+                                                feed = false;
                                                 profile = !profile;
                                               }))),
                                   const VerticalDivider(width: 1),
@@ -254,6 +276,7 @@ class _ShellState extends State<_Shell> {
                               : AnimatedSwitcher(
                                   duration: ShadeMotion.duration(context),
                                   child: newChat ||
+                                          feed ||
                                           profile ||
                                           settings ||
                                           peerProfile && c.selected != null ||
@@ -263,6 +286,7 @@ class _ShellState extends State<_Shell> {
                                           controller: c,
                                           newChat: openNewChat,
                                           openChat: () => setState(() {
+                                                feed = false;
                                                 profile = false;
                                                 settings = false;
                                                 peerProfile = false;
@@ -277,10 +301,11 @@ class _Chats extends StatefulWidget {
   const _Chats(
       {required this.controller,
       required this.profile,
+      this.openFeed,
       required this.newChat,
       required this.openChat});
   final AlphaController controller;
-  final VoidCallback? profile;
+  final VoidCallback? profile, openFeed;
   final VoidCallback newChat, openChat;
   @override
   State<_Chats> createState() => _ChatsState();
@@ -371,6 +396,11 @@ class _ChatsState extends State<_Chats> {
                     searchVisible: searchVisible,
                     onToggleSearch: toggleSearch,
                     actions: [
+                      if (widget.openFeed != null)
+                        IconButton(
+                            tooltip: 'Лента',
+                            onPressed: widget.openFeed,
+                            icon: const Icon(Icons.dynamic_feed_outlined)),
                       if (widget.profile != null)
                         IconButton(
                           tooltip: 'Профиль',
@@ -1578,6 +1608,13 @@ class _Profile extends StatelessWidget {
                   children: [
                     if (settingsOnly) const Card(child: ShadeAppearanceTile()),
                     if (!settingsOnly) ...[
+                      ListTile(
+                        leading: const Icon(Icons.dynamic_feed_outlined),
+                        title: const Text('Мои публикации'),
+                        onTap: () => ShadeFeed.profile(
+                            context, name, name, controller.dispatch,
+                            avatar: _feedAvatar(controller)),
+                      ),
                       Row(
                         children: [
                           Expanded(
@@ -2031,6 +2068,13 @@ class _PeerProfile extends StatelessWidget {
                         style: const TextStyle(
                             fontSize: 28, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      onPressed: () => ShadeFeed.profile(
+                          context, c.account, peer, c.dispatch,
+                          avatar: _feedAvatar(c)),
+                      icon: const Icon(Icons.dynamic_feed_outlined),
+                      label: const Text('Публикации'),
+                    ),
                     Text('@$peer',
                         textAlign: TextAlign.center,
                         style: TextStyle(
@@ -2139,6 +2183,10 @@ class _PeerProfile extends StatelessWidget {
     ]);
   }
 }
+
+Widget Function(String, double) _feedAvatar(AlphaController controller) =>
+    (account, size) =>
+        AccountAvatar(controller: controller, account: account, size: size);
 
 /// Avatar for any account: the signed-in user resolves through the local
 /// profile projection, peers through the v2 profile adapter (display name,

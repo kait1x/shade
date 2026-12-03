@@ -1558,6 +1558,14 @@ async function openApp() {
         case 'retract': await client.retract(data.ref); break;
         case 'sync': await client.sync(); break;
         case 'note': await client.saveNote(data.account, data.text); break;
+        case 'feed.list':
+        case 'feed.people':
+        case 'feed.follow':
+        case 'feed.create':
+        case 'feed.like':
+        case 'feed.photo':
+        case 'feed.delete':
+          return JSON.stringify({ ok: true, data: await client.operation(kind, data) });
         case 'profile.save': await client.saveProfile(data); break;
         // The avatar image travels on demand, not in every projection.
         case 'profile.avatar': return JSON.stringify({ ok: true, data: { image: client.state.profile?.avatarImage || null } });

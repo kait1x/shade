@@ -407,7 +407,8 @@ void main() {
     expect(tester.getBottomLeft(dock).dy, lessThanOrEqualTo(630));
 
     final targets = find.descendant(of: dock, matching: find.byType(InkWell));
-    expect(targets, findsNWidgets(3));
+    expect(targets, findsNWidgets(4));
+    expect(find.text('Лента'), findsOneWidget);
     for (final element in targets.evaluate()) {
       final size = (element.renderObject! as RenderBox).size;
       expect(size.width, greaterThanOrEqualTo(48));
@@ -596,8 +597,10 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(tester.widget<ShadeTabDock>(dock).selectedIndex, 1);
-      expect(tester.widget<AnimatedAlign>(mark).alignment,
-          AlignmentDirectional.center);
+      final alignment = tester
+          .widget<AnimatedAlign>(mark).alignment.resolve(TextDirection.ltr);
+      expect(alignment.x, closeTo(-1 / 3, .000001));
+      expect(alignment.y, 0);
     });
   }
 

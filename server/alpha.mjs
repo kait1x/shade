@@ -19,6 +19,7 @@ const webPush = require('web-push');
 import { createAuthProof } from './auth-proof.js';
 import { createDeviceRegistry, operationDigest, legacyRoot } from './multidevice/registry.mjs';
 import { createV2Stickers } from './multidevice/v2-stickers.mjs';
+import { createFeed, isFeedOperation } from './multidevice/feed.mjs';
 import { createAdminServer } from './admin.mjs';
 import { check, ACCOUNT, verify, requestText, hash, manifestText, genesisText, verifyRotation, publicKey } from '../client/web/protocol/device-v2.mjs';
 import { alphaStore } from './multidevice/alpha-store.mjs';
@@ -633,6 +634,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     }
     res.json({ nonce: registry.challenge(account, id, operation) });
   }));
+  const feed = createFeed({ registry, dataDir });
   const room = (account, id) => `${account}:${id}`;
   app.post('/api/v2/operation', requireSession, wrap(async (req, res) => {
     const { op, body = null, auth } = req.body;
@@ -655,7 +657,10 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
       return res.json(await registry.install(manifest, body.proofs || [], body.genesis || null));
     }
     let result;
-    if (op === 'send' || op === 'send.batch') {
+    if (isFeedOperation(op)) {
+      await registry.authorize(auth, await operationDigest(op, body));
+      result = await feed(op, body, auth.account);
+    } else if (op === 'send' || op === 'send.batch') {
       const batch = op === 'send.batch';
       if (batch) check(Array.isArray(body) && body.length >= 2 && body.length <= 8 && body[0], 'Invalid send batch');
       const messages = batch ? body : [body];

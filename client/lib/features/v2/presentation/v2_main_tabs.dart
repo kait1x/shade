@@ -22,7 +22,9 @@ class V2MainTabs extends StatelessWidget {
         bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
             ? null
             : ShadeTabDock(
-                selectedIndex: index, onSelected: navigation.goBranch),
+                showFeed: true,
+                selectedIndex: index,
+                onSelected: navigation.goBranch),
       ),
     );
   }

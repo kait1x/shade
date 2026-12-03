@@ -9,16 +9,20 @@ class ShadeTabDock extends StatelessWidget {
     super.key,
     required this.selectedIndex,
     required this.onSelected,
+    this.showFeed = false,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onSelected;
 
-  static const _destinations = [
-    (Icons.chat_bubble_outline_rounded, 'Чаты'),
-    (Icons.settings_outlined, 'Настройки'),
-    (Icons.person_outline_rounded, 'Профиль'),
-  ];
+  final bool showFeed;
+
+  List<(IconData, String)> get _destinations => [
+        (Icons.chat_bubble_outline_rounded, 'Чаты'),
+        (Icons.settings_outlined, 'Настройки'),
+        (Icons.person_outline_rounded, 'Профиль'),
+        if (showFeed) (Icons.dynamic_feed_outlined, 'Лента'),
+      ];
 
   @override
   Widget build(BuildContext context) {

@@ -16,6 +16,7 @@ import 'package:shade/features/web/presentation/alpha_avatar_editor.dart';
 import 'package:shade/core/database/database_service.dart';
 import 'package:shade/features/auth/data/repositories/auth_notifier.dart'
     show databaseServiceProvider;
+import '../../feed/shade_feed.dart';
 import 'v2_providers.dart';
 
 class PublicProfile {
@@ -44,6 +45,23 @@ class V2Social implements StickerBackend {
           account: repo.account,
           id: repo.session.id,
           privateKey: repo.session.signingPrivateKey);
+  Future<Object?> feed(String operation, Map<String, dynamic> body) =>
+      repo.transport.operation(operation, body,
+          account: repo.account,
+          id: repo.session.id,
+          privateKey: repo.session.signingPrivateKey);
+
+  static Widget feedAvatar(String account, double size) => Consumer(
+        builder: (context, ref, _) {
+          final profile = ref.watch(publicProfileProvider(account)).valueOrNull;
+          return AvatarView(
+              name: account,
+              size: size,
+              image: profile?.image,
+              frame: profile?.frame ?? AvatarFrame.none);
+        },
+      );
+
   Future<PublicProfile> profile(String name) async {
     final origin = repo.transport.origin;
     try {
@@ -308,6 +326,13 @@ class _PeerProfileState extends ConsumerState<PeerProfile> {
                     onPressed: () =>
                         ref.invalidate(publicProfileProvider(peer)),
                     child: const Text('Загрузить профиль')),
+              ListTile(
+                leading: const Icon(Icons.dynamic_feed_outlined),
+                title: const Text('Публикации'),
+                onTap: () => ShadeFeed.profile(
+                    context, social.repo.account, peer, social.feed,
+                    avatar: V2Social.feedAvatar),
+              ),
               FutureBuilder<String?>(
                   future: note,
                   builder: (ctx, snap) => ListTile(

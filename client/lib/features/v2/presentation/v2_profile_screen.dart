@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../feed/shade_feed.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -110,6 +111,14 @@ class _ProfileBody extends ConsumerWidget {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (social != null)
+                        ListTile(
+                          leading: const Icon(Icons.dynamic_feed_outlined),
+                          title: const Text('Мои публикации'),
+                          onTap: () => ShadeFeed.profile(
+                              context, name, name, social.feed,
+                              avatar: V2Social.feedAvatar),
+                        ),
                       Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
