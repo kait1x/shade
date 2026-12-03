@@ -27,6 +27,7 @@ import 'package:shade/core/theme/shade_theme.dart';
 import 'package:shade/core/widgets/avatar_view.dart';
 import 'package:shade/core/widgets/shade_logo.dart';
 import 'package:shade/core/widgets/shade_tab_dock.dart';
+import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 import 'package:shade/features/v2/presentation/v2_chat_screen.dart';
 import 'package:shade/features/v2/presentation/v2_chats_screen.dart';
 import 'package:shade/features/v2/presentation/v2_connect_screen.dart';
@@ -791,12 +792,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('в сети'), findsOneWidget);
     sync.typingEvent('native_web', DateTime.now().millisecondsSinceEpoch + 3000);
-    await tester.pumpAndSettle();
-    expect(find.text('печатает…'), findsOneWidget);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(TypingMessage), findsOneWidget);
+    expect(find.text('в сети'), findsOneWidget);
     // Hint истекает по until — индикатор гаснет сам.
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
-    expect(find.text('печатает…'), findsNothing);
+    expect(find.byType(TypingMessage), findsNothing);
     expect(find.text('в сети'), findsOneWidget);
   });
 

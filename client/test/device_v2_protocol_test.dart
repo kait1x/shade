@@ -158,6 +158,16 @@ void main() {
       expect(result['genesisDigest'], digest);
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    test('an expired contact can be pinned but cannot authorize sending', () async {
+      final expiredAt = manifest['expiresAt'] as int;
+      final pin = await verifier.verifyHistory([manifest], nativeSpki, null,
+          now: expiredAt, genesis: genesis, requireCurrentLease: false);
+      expect(pin['genesisDigest'], sha256Hex(genesisText(genesis)));
+      await expectLater(verifier.verifyHistory([manifest], nativeSpki, null,
+          now: expiredAt, genesis: genesis), throwsA(predicate(
+          (e) => e.toString().contains('Expired directory lease'))));
+    });
+
     test('tampered genesis signature and substituted root are rejected', () async {
       final tampered = Map<String, dynamic>.from(genesis)..['nonce'] = 'ef' * 32;
       expect(() => verifier.verifyGenesis(tampered, nativeSpki),

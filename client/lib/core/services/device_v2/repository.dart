@@ -1220,7 +1220,9 @@ class V2ChatRepository {
         'Genesis digest mismatch');
     final verified = await v2.verifier.verifyHistory(dir['history'] as List,
         peerRoot, existing?['checkpoint'] as Map<String, dynamic>?,
-        genesis: genesis);
+        // Identity can be pinned while the peer is away. Sending still needs
+        // a current roster in _peerDirectory and sealMessage.
+        genesis: genesis, requireCurrentLease: false);
     await store.saveContact(
         account: peer,
         root: peerRoot,

@@ -14,6 +14,7 @@ class MessageBubble extends StatefulWidget {
   final bool isMine;
   final bool isEncrypted;
   final bool isImage;
+  final bool imageLoading;
   final Uint8List? imageData;
   final String? deliveryLabel;
   final String status; // 'sent', 'delivered', 'read'
@@ -32,6 +33,7 @@ class MessageBubble extends StatefulWidget {
     required this.isMine,
     this.isEncrypted = false,
     this.isImage = false,
+    this.imageLoading = false,
     this.imageData,
     this.status = 'sent',
     this.deliveryLabel,
@@ -214,9 +216,11 @@ class _MessageBubbleState extends State<MessageBubble> {
                               ),
                             ),
                           if (isImage && imageData == null)
-                            const Padding(
+                            Padding(
                                 padding: EdgeInsets.all(20),
-                                child: Text('Фото недоступно')),
+                                child: Text(widget.imageLoading
+                                    ? 'Загрузка фото…'
+                                    : 'Фото недоступно')),
                           if (widget.voicePlayer != null) widget.voicePlayer!,
                           if (widget.onOpenLocation != null) ...[
                             _LocationPreview(text: text),

@@ -13,6 +13,7 @@ import 'package:shade/core/widgets/shade_states.dart';
 import 'package:shade/core/widgets/shade_tab_dock.dart';
 import 'package:shade/features/chats/presentation/widgets/message_bubble.dart';
 import 'package:shade/features/chats/presentation/widgets/message_input.dart';
+import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 import 'package:shade/features/stickers/collection.dart';
 import 'alpha_avatar_editor.dart';
 import 'alpha_controller.dart';
@@ -525,10 +526,7 @@ class _ChatsState extends State<_Chats> {
   }
 }
 
-// Typing (contract C2) wins over presence; both degrade to the static line.
 String _statusLine(AlphaController c, String peer) {
-  final typingUntil = c.typing[peer] as num? ?? 0;
-  if (typingUntil > DateTime.now().millisecondsSinceEpoch) return 'печатает…';
   final p = c.presence[peer];
   if (p is Map && p['online'] == true) return 'В сети';
   final lastSeen = (p is Map ? p['lastSeen'] as num? : null)?.toInt() ?? 0;
@@ -565,25 +563,26 @@ class _ConversationState extends State<_Conversation>
     with WidgetsBindingObserver {
   late final ScrollController scroll;
   Set<String>? known;
+  List<Map<String, dynamic>>? lastItems;
   Timer? positionTimer;
   bool restored = false, atBottom = true;
   int unseen = 0;
   Map<String, dynamic>? replyTo;
   late final String? activeAccount;
-  // Decoded media bytes per message ref. Every item build used to re-run
-  // base64Decode, producing a fresh Uint8List whose identity makes Flutter's
-  // image cache miss and re-decode the 900px bitmap on each projection
-  // update — visible jank while scrolling photo histories on mid-range
-  // phones. Bounded FIFO (insertion order): the raw bytes are ~75% of the
-  // base64 already held in encrypted state.
   static const _mediaCacheLimit = 24;
-  final Map<String, Uint8List> _mediaCache = <String, Uint8List>{};
-  Uint8List _mediaBytes(String ref, Map media) =>
+  final _mediaCache = <String, Future<Uint8List?>>{};
+
+  Future<Uint8List?> _mediaBytes(String ref, Map media) =>
       _mediaCache.putIfAbsent(ref, () {
         if (_mediaCache.length >= _mediaCacheLimit) {
           _mediaCache.remove(_mediaCache.keys.first);
         }
-        return base64Decode(media['data'] as String);
+        // Older service workers still include the photo directly.
+        return Future<Uint8List?>.microtask(() async {
+          final data = media['data'] ??
+              await widget.controller.dispatch('message.photo', {'ref': ref});
+          return data is String ? base64Decode(data) : null;
+        });
       });
   @override
   void initState() {
@@ -797,34 +796,41 @@ class _ConversationState extends State<_Conversation>
           description:
               'Выберите диалог слева.\nПереписка зашифрована на ваших устройствах.');
     }
-    final items = c.conversation(peer),
-        ids = items.map((m) => m['ref'] as String).toSet();
-    final added = known == null ? <String>{} : ids.difference(known!);
-    known = ids;
-    // Count only the peer's messages that arrived while scrolled away; own
-    // messages force the usual follow-to-bottom behaviour instead.
-    if (restored && !atBottom && added.isNotEmpty) {
-      unseen += items
-          .where((m) => added.contains(m['ref']) && m['from'] != c.account)
-          .length;
+    final items = c.conversation(peer);
+    var added = const <String>{};
+    final changed = !identical(items, lastItems);
+    if (changed) {
+      final ids = items.map((message) => message['ref'] as String).toSet();
+      if (known != null) added = ids.difference(known!);
+      known = ids;
+      lastItems = items;
+      // Count only new incoming messages while away from the latest messages.
+      if (restored && !atBottom && added.isNotEmpty) {
+        unseen += items
+            .where((m) => added.contains(m['ref']) && m['from'] != c.account)
+            .length;
+      }
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !scroll.hasClients) return;
-      if (!restored) {
-        final saved = c.positions[peer] as Map?;
-        if (saved == null || saved['bottom'] == true) _jumpToBottom();
-        restored = true;
-        _trackBottom();
-      } else if (added.isNotEmpty && atBottom) {
-        // Reversed list: the latest message lives at offset 0.
-        scroll.animateTo(0,
-            duration: ShadeMotion.duration(context, 180),
-            curve: Curves.easeOut);
-      }
-      if (atBottom && items.isNotEmpty) {
-        c.act('read', {'account': peer, 'until': items.last['createdAt']});
-      }
-    });
+    if (changed || !restored) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !scroll.hasClients || !identical(lastItems, items))
+          return;
+        if (!restored) {
+          final saved = c.positions[peer] as Map?;
+          if (saved == null || saved['bottom'] == true) _jumpToBottom();
+          restored = true;
+          _trackBottom();
+        } else if (added.isNotEmpty && atBottom) {
+          // Reversed list: the latest message lives at offset 0.
+          scroll.animateTo(0,
+              duration: ShadeMotion.duration(context, 180),
+              curve: Curves.easeOut);
+        }
+        if (atBottom && items.isNotEmpty) {
+          c.act('read', {'account': peer, 'until': items.last['createdAt']});
+        }
+      });
+    }
     return Column(children: [
       Container(
           padding: const EdgeInsets.fromLTRB(8, 10, 12, 10),
@@ -864,12 +870,7 @@ class _ConversationState extends State<_Conversation>
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                     fontSize: 11,
-                                    color: (c.typing[peer] as num? ?? 0) >
-                                            DateTime.now()
-                                                .millisecondsSinceEpoch
-                                        ? context.shadeColor(ShadeColors.cyan)
-                                        : context.shadeColor(
-                                            ShadeColors.textMuted))),
+                                    color: context.shadeColor(ShadeColors.textMuted))),
                           ])),
                     ]))),
             IconButton(
@@ -958,7 +959,7 @@ class _ConversationState extends State<_Conversation>
                                     final reply = m['reply'] as Map?;
                                     final media = m['media'] as Map?;
                                     final voice = _isVoiceMedia(media);
-                                    final mediaBytes = media == null || voice
+                                    final photo = media == null || voice
                                         ? null
                                         : _mediaBytes(
                                             m['ref'] as String, media);
@@ -985,6 +986,41 @@ class _ConversationState extends State<_Conversation>
                                                 (items[items.length - 2 - i]
                                                         ['createdAt'] as num)
                                                     .toInt()));
+                                    Widget bubble(Uint8List? bytes,
+                                            {bool loading = false}) =>
+                                        MessageBubble(
+                                            text: media != null
+                                                ? ''
+                                                : m['text'] as String,
+                                            timestamp: date,
+                                            isMine: m['from'] == c.account,
+                                            isEncrypted: true,
+                                            isImage: media != null && !voice,
+                                            imageData: bytes,
+                                            imageLoading: loading,
+                                            onOpenLocation: m['text'] is String &&
+                                                    (m['text'] as String)
+                                                        .startsWith(
+                                                            '📍 Геопозиция\n')
+                                                ? () => c.act('location.open',
+                                                    {'ref': m['ref']})
+                                                : null,
+                                            voicePlayer: voice
+                                                ? _VoicePlayer(
+                                                    c, m['ref'] as String,
+                                                    mine: m['from'] == c.account)
+                                                : null,
+                                            status: AlphaController.status(m),
+                                            deliveryLabel: AlphaController.delivery(m),
+                                            groupedWithPrevious: grouped(items.length - 2 - i),
+                                            groupedWithNext: grouped(items.length - i),
+                                            onLongPress: () => _showMessageMenu(m),
+                                            replyText: reply?['text'] as String?,
+                                            replySender: reply == null
+                                                ? null
+                                                : reply['from'] == c.account
+                                                    ? 'Вы'
+                                                    : peer);
                                     return Column(
                                         key: ValueKey(m['ref']),
                                         children: [
@@ -992,43 +1028,18 @@ class _ConversationState extends State<_Conversation>
                                             ShadeDateSeparator(date: date),
                                           ShadeMessageArrival(
                                               animate: added.contains(m['ref']),
-                                              child: MessageBubble(
-                                                  text: media != null
-                                                      ? ''
-                                                      : m['text'] as String,
-                                                  timestamp: date,
-                                                  isMine:
-                                                      m['from'] == c.account,
-                                                  isEncrypted: true,
-                                                  isImage:
-                                                      media != null && !voice,
-                                                  imageData: mediaBytes,
-                                                  onOpenLocation: m['text']
-                                                              is String &&
-                                                          (m['text'] as String)
-                                                              .startsWith(
-                                                                  '📍 Геопозиция\n')
-                                                      ? () => c.act(
-                                                          'location.open',
-                                                          {'ref': m['ref']})
-                                                      : null,
-                                                  voicePlayer: voice
-                                                      ? _VoicePlayer(
-                                                          c, m['ref'] as String,
-                                                          mine:
-                                                              m['from'] == c.account)
-                                                      : null,
-                                                  status: AlphaController.status(m),
-                                                  deliveryLabel: AlphaController.delivery(m),
-                                                  groupedWithPrevious: grouped(items.length - 2 - i),
-                                                  groupedWithNext: grouped(items.length - i),
-                                                  onLongPress: () => _showMessageMenu(m),
-                                                  replyText: reply?['text'] as String?,
-                                                  replySender: reply == null
-                                                      ? null
-                                                      : reply['from'] == c.account
-                                                          ? 'Вы'
-                                                          : peer)),
+                                              child: photo == null
+                                                  ? bubble(null)
+                                                  : FutureBuilder<Uint8List?>(
+                                                      future: photo,
+                                                      builder: (context,
+                                                              snap) =>
+                                                          bubble(snap.data,
+                                                              loading: snap
+                                                                      .connectionState !=
+                                                                  ConnectionState
+                                                                      .done),
+                                                    )),
                                         ]);
                                   }),
                               // Live scroll truth for the jump button: lazy list
@@ -1062,6 +1073,11 @@ class _ConversationState extends State<_Conversation>
                                                       : const Icon(Icons.arrow_downward_rounded, size: 21)))
                                           : null)),
                             ]))))),
+      if (peer != c.account && c.typing[peer] is num)
+        TypingMessage(
+          key: ValueKey(peer),
+          expiresAt: (c.typing[peer] as num).toInt(),
+        ),
       if (!c.pinned(peer))
         SafeArea(
             top: false,

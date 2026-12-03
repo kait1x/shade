@@ -54,7 +54,12 @@ const errors = { google_login_required: 'Сессия Google истекла. В�
   stale_registration: 'Обновите заявку с помощью пароля Shade. Ключи устройства сохранятся.',
   registration_password_invalid: 'Не удалось открыть черновую копию. Проверьте пароль или задайте новый.',
   device_queue_full: 'Очередь доставки заполнена. Повторим отправку автоматически.',
-  operation_rejected: 'Операция отклонена. Проверьте сеть, срок каталога и доступ устройства. Сообщение не отмечено доставленным.',
+  operation_rejected: 'Сервер отклонил запрос. Если сообщение осталось в поле ввода, отправьте его ещё раз.',
+  directory_expired: 'Истёк срок списка устройств. Откройте Shade на своём устройстве. Если срок истёк у собеседника, ему тоже нужно открыть Shade.',
+  'Expired directory lease': 'Список устройств собеседника устарел. Попросите его открыть Shade и попробуйте ещё раз.',
+  device_access_revoked: 'У этого устройства больше нет доступа. Подключите его заново с устройства, на котором работает Shade.',
+  stale_message_directory: 'Список устройств изменился после подготовки сообщения. Для отправки создайте его заново.',
+  invalid_message_time: 'Сервер отклонил время сообщения. Включите автоматическую дату и время и отправьте его заново.',
   account_requires_linking: 'Аккаунт уже существует. Нужна привязка доверенным устройством; новые ключи не назначены.',
   // D1: честные HOLD-тексты когортной миграции. Сообщение остаётся в outbox
   // со статусом blocked; тихой отправки в несовместимое окружение нет.
@@ -1208,6 +1213,7 @@ function recoveryScreen() {
       const data = JSON.parse(raw);
       switch (kind) {
         case 'ready': {
+          compactChat = data.compactChat === true;
           flutterReady(); projectRecovery({});
           const current = () => window.shadeAction === recoveryAction && recoveryState;
           api('/api/v2/recovery-backup')
@@ -1324,12 +1330,28 @@ function sessionOverlay(show) {
   box.append(card);
   document.body.append(box);
 }
+let compactChat = false;
+let renderFrame = null;
+let projectedMessages = null;
+let projectedAccount = null;
+const pendingPeerMeta = new Set();
+const peerMetaRetryAt = new Map();
+
 function render() {
-  if (!ready || !window.shadeReceive) return;
+  if (!ready || !window.shadeReceive || renderFrame !== null) return;
+  renderFrame = requestAnimationFrame(() => {
+    renderFrame = null;
+    if (ready && !recoveryState && window.shadeReceive) renderNow();
+  });
+}
+
+function renderNow() {
   hookDialogRouting();
   if (MIGRATION_HOLD_CODES.has(client.lastError)) refreshDialogRouting(selected);
-  const accounts = [...new Set([...users.map(u => u.account), ...Object.keys(client.state.contacts),
-    ...client.state.messages.flatMap(m => [m.from,m.to]), ...(client.unverified || [])])]
+  const chatAccounts = new Set([...Object.keys(client.state.contacts),
+    ...client.state.messages.flatMap(m => [m.from, m.to]), ...(client.unverified || [])]);
+  if (selected) chatAccounts.add(selected);
+  const accounts = [...new Set([...users.map(u => u.account), ...chatAccounts])]
     .filter(a => a !== client.session.account);
   // D1: баннер миграции открытого диалога проецируется в существующий канал
   // connection/connected (Flutter-шапка чата показывает его без изменений UI).
@@ -1349,13 +1371,26 @@ function render() {
   const meta = account => {
     const cached = client.peerMetaCache?.[account];
     if (!cached) {
-      client.peerMeta(account).then(() => render()).catch(() => {});
+      if (chatAccounts.has(account) && !pendingPeerMeta.has(account) &&
+          (peerMetaRetryAt.get(account) ?? 0) <= Date.now()) {
+        pendingPeerMeta.add(account);
+        client.peerMeta(account).then(() => {
+          peerMetaRetryAt.delete(account);
+          render();
+        }, () => {
+          peerMetaRetryAt.set(account, Date.now() + 15000);
+        }).finally(() => pendingPeerMeta.delete(account));
+      }
       return {};
     }
     return { name: cached.name, avatarDigest: cached.digest, frame: cached.frame };
   };
+  const messageSource = client.state.messages;
+  const messageAccount = client.session.account;
+  const mediaProjectionUnchanged = compactChat && projectedMessages === messageSource &&
+    projectedAccount === messageAccount;
   window.shadeReceive(JSON.stringify({
-    account: client.session.account, selected, connection, connected,
+    account: messageAccount, selected, connection, connected,
     // D1: аддитивная проекция per-dialog routing (подписанный fetch журнала).
     dialogRouting: Object.fromEntries([...dialogRoutingCache]
       .filter(([, record]) => record.state)
@@ -1369,9 +1404,12 @@ function render() {
         unverified: (client.unverified || []).includes(account) || contact(account)?.trust === 'tofu',
         ...meta(account) })),
     ],
-    messages: client.state.messages.map(({ref,from,to,text,reply,createdAt,status,devices,media,readAt,chunkRefs}) =>
-      ({ref,from,to,text,reply,createdAt,status,devices,media: media && voiceMime(media.mime) ? { mime: media.mime } : media,readAt,
-        chunkRefs: media && chunkRefs ? chunkRefs.length : undefined})),
+    ...(mediaProjectionUnchanged ? { messagesUnchanged: true } : {
+      messages: messageSource.map(({ref,from,to,text,reply,createdAt,status,devices,media,readAt,chunkRefs}) =>
+        ({ref,from,to,text,reply,createdAt,status,devices,
+          media: media && (compactChat || voiceMime(media.mime)) ? { mime: media.mime } : media,readAt,
+          chunkRefs: media && chunkRefs ? chunkRefs.length : undefined})),
+    }),
     notes: client.state.notes ?? {},
     profile: {
       displayName: client.state.profile?.displayName || '',
@@ -1391,6 +1429,8 @@ function render() {
         name: id === client.session.id ? thisDeviceName() : undefined})),
     positions: ui.positions, readUntil: ui.readUntil,
   }));
+  projectedMessages = messageSource;
+  projectedAccount = messageAccount;
   // Периодический подписанный fetch открытого диалога: wake-подсказки могут
   // потеряться, авторитет — серверный journal (троттлинг внутри refresh).
   if (selected && selected !== client.session.account) refreshDialogRouting(selected);
@@ -1464,6 +1504,7 @@ async function openApp() {
   const storedMarks = await readReadMarks(client.session).catch(() => ({}));
   ui.readUntil = mergeReadMarks(storedMarks, confirmed, ui.readUntil);
   saveReadMarks(client.session, ui.readUntil).catch(() => {});
+  projectedMessages = null;
   ready = true;
   selected = ui.selected;
   // Restored conversation resumes its presence watch (queued while offline).
@@ -1480,7 +1521,14 @@ async function openApp() {
     try {
       const data = JSON.parse(raw);
       switch (kind) {
-        case 'ready': flutterReady(); render(); break;
+        case 'ready':
+          compactChat = data.compactChat === true;
+          projectedMessages = null;
+          flutterReady(); render(); break;
+        case 'message.photo': {
+          const media = client.state.messages.find(item => item.ref === data.ref)?.media;
+          return JSON.stringify({ ok: true, data: media && !voiceMime(media.mime) ? media.data : null });
+        }
         case 'select':
           selected = data.account; ui.selected = selected; saveUi(); render();
           client.watchPeer(selected, true);

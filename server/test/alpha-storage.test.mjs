@@ -327,3 +327,49 @@ test('web status refresh retains confirmed reads after reopening the vault', asy
   await client.sync();
   assert.equal(client.revision, reopened.revision);
 });
+
+
+test('web send uses the relay clock and adopts a concurrent directory renewal', async t => {
+  globalThis.window = new EventTarget();
+  Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+  t.after(() => { delete globalThis.window; delete navigator.onLine; });
+  const { AlphaClient } = await import('../../client/web/alpha-client.mjs');
+  const { approveDevices, createGenesis, openMessage } = await import('../../client/web/device_crypto.mjs');
+  const { verifyMessage } = await import('../../client/web/protocol/device-v2.mjs');
+  const device = await identity('clock_send');
+  const relayTime = Date.now();
+  const issuedAt = relayTime - 23.5 * 3600000;
+  const genesis = await createGenesis(device.vault, device.session, device.genesis.recoveryKey, issuedAt);
+  const old = await approveDevices(genesis, [], device.manifest.devices, device.session, null, issuedAt);
+  const renewed = await approveDevices(genesis, [old], old.devices, device.session, null, relayTime);
+  const directory = history => ({ root: device.vault.signingKey, genesis, history });
+  const client = new AlphaClient();
+  client.session = device.session;
+  client.state = { registered: true, own: directory([old]), contacts: {}, messages: [], outbox: [] };
+  client.save = async next => { client.state = next; };
+  client.scheduleSync = () => {};
+  let reads = 0, installs = 0;
+  t.mock.method(globalThis, 'fetch', async route => {
+    assert.equal(route, '/api/session');
+    const history = ++reads === 1 ? [old] : [old, renewed];
+    return Response.json({ authenticated: true, account: 'clock_send', serverTime: relayTime,
+      directory: directory(history) });
+  });
+  client.operation = async op => {
+    assert.equal(op, 'install');
+    installs++;
+    throw Error('stale_directory');
+  };
+  const realNow = Date.now;
+  t.mock.method(Date, 'now', () => realNow() + 5 * 60000);
+  await client.send('clock_send', 'Сообщение при расхождении часов');
+  assert.equal(installs, 1, 'a fresh roster removes the need to renew again');
+  assert.equal(reads, 2);
+  assert.deepEqual(client.state.own.history, [old, renewed]);
+  const m = client.state.outbox[0];
+  assert.ok(m.createdAt >= relayTime && m.createdAt < relayTime + 30000);
+  await verifyMessage(m, renewed, renewed, relayTime);
+  const bundle = { message: m, senderHistory: [old, renewed], recipientHistory: [old, renewed] };
+  assert.equal(await openMessage(bundle, device.session, client.trust('clock_send', 'clock_send'), relayTime),
+    'Сообщение при расхождении часов');
+});

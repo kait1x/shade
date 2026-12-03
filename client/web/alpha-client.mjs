@@ -238,7 +238,7 @@ export class AlphaClient extends EventTarget {
     for (let attempt = 0; ; attempt++) {
       try { ({ nonce } = await api('/api/v2/challenge', { account, id, operation })); break; }
       catch (error) {
-        const limited = error?.status === 429 || /Слишком много запросов/.test(error?.message || '');
+        const limited = error?.status === 429 || error?.message === 'rate_limited' || /Слишком много запросов/.test(error?.message || '');
         if (!limited || attempt >= 3) throw error;
         await new Promise(resolve => setTimeout(resolve, 1500 * 2 ** attempt));
       }
@@ -257,43 +257,42 @@ export class AlphaClient extends EventTarget {
     check(directory?.genesis, 'Аккаунт ещё не поддерживает device-v2');
     if (pinned) check(await hash(genesisText(directory.genesis)) === pinned.checkpoint.genesisDigest &&
       directory.root === pinned.root, 'Ключи контакта изменились. Отправка заблокирована.');
-    const checkpoint = await verifyHistory(directory.history, directory.root, pinned?.checkpoint, Date.now(), directory.genesis);
+    const checkpoint = await verifyHistory(directory.history, directory.root, pinned?.checkpoint, this.serverNow(), directory.genesis);
     return { ...directory, checkpoint };
   }
   // Сверка собственной директории с сервером: полная проверка цепочки
   // манифестов, продление lease при скором истечении, отказ при отзыве устройства.
+  serverNow() {
+    return this.serverClock
+      ? this.serverClock.time + Math.floor(performance.now() - this.serverClock.at)
+      : Date.now();
+  }
   async refreshOwn() {
-    const server = await api('/api/session');
-    check(server.authenticated && server.account === this.session.account, 'google_login_required');
     const pinned = { ...this.state.own, checkpoint: await verifyHistory(this.state.own.history,
       this.state.own.root, null, this.state.own.history.at(-1).issuedAt, this.state.own.genesis) };
-    // Accept an expired last lease only to verify/sign a renewal. Never use it
-    // for encrypting a message or bypass the persisted chain checkpoint.
-    const directory = server.directory;
-    await verifyHistory(directory.history, pinned.root, pinned.checkpoint,
-      directory.history.at(-1).issuedAt, pinned.genesis);
-    check(directory.history.at(-1).devices.some(d => d.id === this.session.id), 'Устройство отозвано');
-    if (directory.history.at(-1).expiresAt < Date.now() + 3600000) {
+    let directory;
+    // A concurrent tab or a linked device can renew while we are signing.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const server = await api('/api/session');
+      check(server.authenticated && server.account === this.session.account, 'google_login_required');
+      if (Number.isSafeInteger(server.serverTime) && server.serverTime > 0) {
+        this.serverClock = { time: server.serverTime, at: performance.now() };
+      }
+      directory = server.directory;
+      const tip = directory.history.at(-1);
+      // Verify the signed chain even when the last lease needs renewal.
+      await verifyHistory(directory.history, pinned.root, pinned.checkpoint, tip.issuedAt, pinned.genesis);
+      check(tip.devices.some(d => d.id === this.session.id), 'device_access_revoked');
+      const now = this.serverNow();
+      if (tip.expiresAt >= now + 3600000) break;
       const manifest = await c.approveDevices(pinned.genesis, directory.history,
-        directory.history.at(-1).devices, this.session, pinned.checkpoint);
+        tip.devices, this.session, pinned.checkpoint, Math.max(now, tip.issuedAt));
       try {
         await this.operation('install', { manifest });
-        directory.history.push(manifest);
+        directory = { ...directory, history: [...directory.history, manifest] };
+        break;
       } catch (error) {
-        // CAS race (multi-device lease renewal): another device advanced the
-        // directory between our fetch and install. The relay answers with the
-        // distinct stale_directory code — refetch the fresh tip, rebuild the
-        // renewal from it and retry once; converges instead of looping.
-        if ((error.message || '') !== 'stale_directory') throw error;
-        const fresh = await api('/api/session');
-        check(fresh.authenticated && fresh.account === this.session.account, 'google_login_required');
-        const fdir = fresh.directory;
-        await verifyHistory(fdir.history, pinned.root, pinned.checkpoint,
-          fdir.history.at(-1).issuedAt, pinned.genesis);
-        const manifest2 = await c.approveDevices(pinned.genesis, fdir.history,
-          fdir.history.at(-1).devices, this.session, pinned.checkpoint);
-        await this.operation('install', { manifest: manifest2 });
-        directory.history.push(manifest2);
+        if (error.message !== 'stale_directory' || attempt !== 0) throw error;
       }
     }
     const own = await this.verifyDirectory(directory, pinned);
@@ -568,7 +567,7 @@ export class AlphaClient extends EventTarget {
       const m = await c.sealMessage(reply ? encodePayload(text, reply) : text,
         this.state.own.history, account === this.session.account
           ? this.state.own.history : contact(this.state, account)?.history,
-        this.session, this.trust(this.session.account, account));
+        this.session, this.trust(this.session.account, account), this.serverNow());
       const next = structuredClone(this.state);
       next.outbox.push(m); next.messages.push({ ref: ref(m), from: m.from, to: m.to, text, reply,
         createdAt: m.createdAt, status: 'queued', devices: [] });
@@ -662,13 +661,13 @@ export class AlphaClient extends EventTarget {
         }
       }
       const messages = [];
-      const createdAt = Date.now();
+      const createdAt = this.serverNow();
       const history = account === this.session.account ? this.state.own.history : contact(this.state, account)?.history;
       const trust = this.trust(this.session.account, account);
       for (let index = 0; index < total; index++) {
         const slice = raw.subarray(index * MEDIA_CHUNK_BYTES, (index + 1) * MEDIA_CHUNK_BYTES);
         const payload = JSON.stringify({ shade: 1, m: { id, mime, index, total, chunk: b64(slice) } });
-        messages.push(await c.sealMessage(payload, this.state.own.history, history, this.session, trust));
+        messages.push(await c.sealMessage(payload, this.state.own.history, history, this.session, trust, this.serverNow()));
       }
       // Commit the entire photo at once before the first network send.
       const next = structuredClone(this.state);
@@ -990,7 +989,7 @@ export class AlphaClient extends EventTarget {
           const m = bundle.message, peer = m.from === this.session.account ? m.to : m.from;
           // Keep entries with expired peer leases queued without blocking other senders.
           const peerHistory = m.from === this.session.account ? bundle.recipientHistory : bundle.senderHistory;
-          if (peer !== this.session.account && peerHistory.at(-1)?.expiresAt <= Date.now()) continue;
+          if (peer !== this.session.account && peerHistory.at(-1)?.expiresAt <= this.serverNow()) continue;
           if (!contact(next, peer) && m.from !== m.to) {
             // TOFU для входящих: неизвестный отправитель закрепляется автоматически
             // (цепь проверяется от genesis), чтобы ответ не требовал ручной сверки.
@@ -1006,7 +1005,7 @@ export class AlphaClient extends EventTarget {
             const verified = await this.verifyDirectory({ ...pinned, history }, pinned);
             if (own) next.own = verified; else putContact(next, account, verified);
           }
-          const payload = await c.openMessage(bundle, this.session, this.trust(m.from, m.to, next));
+          const payload = await c.openMessage(bundle, this.session, this.trust(m.from, m.to, next), this.serverNow());
           const decoded = decodePayload(payload);
           if (decoded.media) {
             // Media chunk (contract C4): stage parts, assemble when complete;

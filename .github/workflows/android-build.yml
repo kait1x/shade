@@ -1,7 +1,17 @@
-name: Build Android APK
+name: Build Shade Web and Android
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version shared by both builds (for example 2.1.0-beta.25)'
+        required: true
+      android_build_number:
+        description: 'Android versionCode (must exceed the previous APK)'
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -12,27 +22,58 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
+          distribution: zulu
           java-version: '17'
-
       - uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
-
+          flutter-version: '3.50.0'
       - name: Install dependencies
         run: flutter pub get
-
-      - name: Build APK
-        run: |
-          flutter build apk \
-            --release \
-            --dart-define=SHADE_SERVER_URL=https://shad3msg.duckdns.org:3444
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          name: Shade-Android
-          path: client/build/app/outputs/flutter-apk/app-release.apk
+          node-version: '22'
+      - name: Install relay dependencies for compatibility tests
+        working-directory: server
+        run: npm ci
+      - name: Verify Android and web messaging compatibility
+        run: flutter test --no-pub test/device_v2_protocol_test.dart test/device_v2_repository_test.dart
+      - name: Build Web
+        run: python3 tools/build_web_alpha.py
+      - name: Build signed Android APK
+        env:
+          SHADE_VERSION: ${{ inputs.version }}
+          SHADE_BUILD_NUMBER: ${{ inputs.android_build_number }}
+          SHADE_ANDROID_KEYSTORE: ${{ secrets.SHADE_ANDROID_KEYSTORE_BASE64 }}
+          SHADE_ANDROID_KEY_PROPERTIES: ${{ secrets.SHADE_ANDROID_KEY_PROPERTIES }}
+          SHADE_GOOGLE_CLIENT_ID: ${{ vars.SHADE_GOOGLE_CLIENT_ID }}
+        run: |
+          set -eu
+          [[ "$SHADE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          [[ "$SHADE_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          : "${SHADE_ANDROID_KEYSTORE:?Configure SHADE_ANDROID_KEYSTORE_BASE64}"
+          : "${SHADE_ANDROID_KEY_PROPERTIES:?Configure SHADE_ANDROID_KEY_PROPERTIES}"
+          : "${SHADE_GOOGLE_CLIENT_ID:?Configure SHADE_GOOGLE_CLIENT_ID}"
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/shade-release.jks" android/key.properties' EXIT
+          printf '%s' "$SHADE_ANDROID_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/shade-release.jks"
+          printf '%s\nstoreFile=%s\n' "$SHADE_ANDROID_KEY_PROPERTIES" "$RUNNER_TEMP/shade-release.jks" > android/key.properties
+          flutter build apk --no-pub --release --target lib/main_native_v2.dart \
+            --target-platform android-arm64 --build-name "$SHADE_VERSION" \
+            --build-number "$SHADE_BUILD_NUMBER" \
+            --dart-define=ALPHA_ORIGIN=https://alpha.shadechat.ru \
+            --dart-define="ALPHA_GOOGLE_CLIENT_ID=$SHADE_GOOGLE_CLIENT_ID"
+      - name: Package both clients from this commit
+        env:
+          SHADE_VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p build/paired-release
+          cp build/app/outputs/flutter-apk/app-release.apk "build/paired-release/Shade-$SHADE_VERSION-ARM64.apk"
+          tar -czf "build/paired-release/Shade-$SHADE_VERSION-Web.tar.gz" web build/web-alpha
+          printf '%s\n' "$GITHUB_SHA" > build/paired-release/commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shade-${{ inputs.version }}
+          path: client/build/paired-release/
+          if-no-files-found: error

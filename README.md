@@ -230,6 +230,14 @@ flutter build apk --release --target lib/main_native_v2.dart --target-platform a
 
 Подпись релиза — через `client/android/key.properties` (шаблон `key.properties.example`), ключи в Git не коммитятся. Результат: `client/build/app/outputs/flutter-apk/app-release.apk`.
 
+## Обновление Android и веба
+
+GitHub Actions → **Build Shade Web and Android** проверяет совместимость сообщений и собирает веб и подписанный APK из одного коммита. Обе сборки скачиваются одним артефактом. Для запуска укажите версию и Android versionCode. Перед публикацией проверьте вход, отправку текста и фото в обе стороны и сценарий, который изменился в этом релизе. Веб-архив содержит каталоги `web/` и `build/web-alpha/` для распаковки в каталог клиента.
+
+Для CI нужны секрет SHADE_ANDROID_KEYSTORE_BASE64 с ключом подписи, секрет SHADE_ANDROID_KEY_PROPERTIES со строками storePassword, keyAlias и keyPassword, а также переменная SHADE_GOOGLE_CLIENT_ID. Сверьте сертификат с предыдущим APK перед публикацией. Workflow собирает пару, а выкладка на сайт и в канал выполняется после проверки.
+
+На момент beta.24 Android нужно довести до веба по записи и воспроизведению голосовых, отправке геопозиции и открытию точки из чата.
+
 ## 🧪 Тесты
 
 ```bash

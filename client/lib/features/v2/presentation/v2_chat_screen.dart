@@ -19,6 +19,7 @@ import 'package:shade/core/widgets/shade_motion.dart';
 import 'package:shade/core/widgets/shade_ui.dart';
 import 'package:shade/features/chats/presentation/widgets/message_bubble.dart';
 import 'package:shade/features/chats/presentation/widgets/message_input.dart';
+import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 
 import 'v2_social.dart';
 import 'v2_providers.dart';
@@ -102,13 +103,11 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
     final profile = ref.watch(publicProfileProvider(peer)).asData?.value;
     ref.listen(v2ConversationProvider(peer), _trackArrivals);
 
-    final subtitle = state.peerTyping
-        ? 'печатает…'
-        : isSelf
-            ? 'Ваши личные заметки'
-            : state.peerOnline == true
-                ? 'в сети'
-                : 'Личная переписка';
+    final subtitle = isSelf
+        ? 'Ваши личные заметки'
+        : state.peerOnline == true
+            ? 'в сети'
+            : 'Личная переписка';
 
     return Scaffold(
       backgroundColor: context.shadeColor(ShadeColors.black),
@@ -152,8 +151,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: 12,
-                            color: state.peerTyping ||
-                                    (!isSelf && state.peerOnline == true)
+                            color: !isSelf && state.peerOnline == true
                                 ? context.shadeColor(ShadeColors.greenAccent)
                                 : context
                                     .shadeColor(ShadeColors.textSecondary)))),
@@ -194,6 +192,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                   style: TextStyle(
                       color: Theme.of(context).colorScheme.error,
                       fontSize: 12))),
+        if (!isSelf && state.peerTyping) const TypingMessage(),
         if (state.replyTo != null)
           _replyPreview(context, state, notifier, peer, account),
         MessageInput(
@@ -274,8 +273,6 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                       'Слова, фотографии, важные моменты.\nВсё начинается с одного сообщения.')));
     }
 
-    final hasTyping = state.peerTyping;
-    final offset = hasTyping ? 1 : 0;
     bool grouped(V2MessageView a, V2MessageView b) {
       final at = DateTime.fromMillisecondsSinceEpoch(a.createdAt);
       final bt = DateTime.fromMillisecondsSinceEpoch(b.createdAt);
@@ -293,10 +290,9 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
           reverse: true,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.only(top: 8, bottom: 12),
-          itemCount: msgs.length + offset + 1,
+          itemCount: msgs.length + 1,
           itemBuilder: (context, index) {
-            if (hasTyping && index == 0) return const _TypingBubble();
-            final reversed = msgs.length - 1 - (index - offset);
+            final reversed = msgs.length - 1 - index;
             if (reversed < 0) {
               return Padding(
                   padding: EdgeInsets.symmetric(vertical: 20, horizontal: 32),
@@ -431,41 +427,5 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
               }),
       ]))),
     );
-  }
-}
-
-/// Индикатор набора текста: спокойные статичные точки (reduced-motion по
-/// умолчанию), semantics для скринридеров.
-class _TypingBubble extends StatelessWidget {
-  const _TypingBubble();
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-        label: 'Собеседник печатает',
-        child: Align(
-            alignment: Alignment.centerLeft,
-            child: Container(
-                margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 16),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                decoration: BoxDecoration(
-                    color: context.shadeColor(ShadeColors.surfaceElevated),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                        color: context.shadeColor(ShadeColors.greyBorder))),
-                child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: List.generate(
-                        3,
-                        (i) => Container(
-                            width: 7,
-                            height: 7,
-                            margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                            decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: context
-                                    .shadeColor(ShadeColors.textSecondary)
-                                    .withValues(alpha: 0.4 + i * 0.2))))))));
   }
 }

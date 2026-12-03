@@ -60,5 +60,5 @@ Future<void> main() async {
     controller.apply(jsonDecode(snapshot.toDart) as Map<String, dynamic>);
   }).toJS;
   runApp(ShadeAlphaApp(controller: controller));
-  controller.act('ready');
+  controller.act('ready', {'compactChat': true});
 }

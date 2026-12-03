@@ -956,10 +956,19 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     setHeaders: res => res.setHeader('Cache-Control', 'no-cache') }));
   app.use((err, _req, res, _next) => {
     const message = typeof err.message === 'string' ? err.message : '';
-    const code = /already|Stale|capacity|queue full|history limit/.test(message) ? 409 : 400;
+    const reasons = {
+      'Challenge quota reached': [400, 'rate_limited'],
+      'Expired directory lease': [400, 'directory_expired'],
+      'Revoked or unknown device': [400, 'device_access_revoked'],
+      'Stale device directory': [409, 'stale_message_directory'],
+      'Expired message': [400, 'invalid_message_time'],
+    };
+    const reason = Object.hasOwn(reasons, message) ? reasons[message] : null;
+    const code = reason?.[0] ?? (/already|Stale|capacity|queue full|history limit/.test(message) ? 409 : 400);
     // No tokens, public/private keys, request content or OAuth provider
     // diagnostics in responses/logs; static failure reason strings only.
     console.error(`[alpha] rejected (${code}): ${message.slice(0, 120)}`);
+    if (reason) return res.status(code).json({ error: reason[1] });
     res.status(code).json({ error: /Google OAuth is not configured/.test(message) ? 'google_not_configured' :
       /Push is not configured/.test(message) ? 'push_not_configured' :
       /already registered/.test(message) ? 'account_requires_linking' :

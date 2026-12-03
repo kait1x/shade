@@ -233,11 +233,11 @@ export async function sealMessage(text, senderHistory, recipientHistory, session
 }
 // Consumer must persist replay IDs and ciphertext atomically before ACK. No
 // plaintext history is stored here. Old queued envelopes need verified history.
-export async function openMessage(bundle, session, trust) {
+export async function openMessage(bundle, session, trust, now = Date.now()) {
   const { message: m, senderHistory, recipientHistory } = bundle;
   check(trust.senderGenesis && trust.recipientGenesis, 'Pinned account genesis required');
-  await verifyHistory(senderHistory, trust.senderRoot, trust.senderCheckpoint, Date.now(), trust.senderGenesis);
-  await verifyHistory(recipientHistory, trust.recipientRoot, trust.recipientCheckpoint, Date.now(), trust.recipientGenesis);
+  await verifyHistory(senderHistory, trust.senderRoot, trust.senderCheckpoint, now, trust.senderGenesis);
+  await verifyHistory(recipientHistory, trust.recipientRoot, trust.recipientCheckpoint, now, trust.recipientGenesis);
   check(m.to === session.account || m.from === session.account, 'Wrong recipient');
   check(senderHistory.at(-1).devices.some(d => d.id === m.deviceId), 'Sender device has been revoked');
   const ownHistory = session.account === m.from ? senderHistory : recipientHistory;
@@ -246,7 +246,7 @@ export async function openMessage(bundle, session, trust) {
   check(sender && recipient, 'Missing historical directory');
   check(sender.issuedAt <= m.createdAt && sender.expiresAt > m.createdAt &&
     recipient.issuedAt <= m.createdAt && recipient.expiresAt > m.createdAt, 'Message outside directory lease');
-  await verifyMessage(m, sender, recipient);
+  await verifyMessage(m, sender, recipient, now);
   const e = m.envelopes.find(item => item.account === session.account && item.deviceId === session.id);
   check(e, 'Device is not a recipient');
   return decryptLegacy(e.payload, session.encryption);

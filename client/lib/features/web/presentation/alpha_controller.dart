@@ -18,7 +18,10 @@ class AlphaController extends ChangeNotifier {
   String get connection => data['connection'] as String? ?? 'Переподключение…';
   bool get connected => data['connected'] == true;
   List<Map<String, dynamic>> get peers => _maps(data['peers']);
-  List<Map<String, dynamic>> get messages => _maps(data['messages']);
+  List<Map<String, dynamic>> _messages = const [];
+  final _byPeer = <String, List<Map<String, dynamic>>>{};
+  final _unread = <String, int>{};
+  List<Map<String, dynamic>> get messages => _messages;
   List<Map<String, dynamic>> get devices => _maps(data['devices']);
   Map<String, dynamic> get notes =>
       Map<String, dynamic>.from(data['notes'] as Map? ?? {});
@@ -26,8 +29,9 @@ class AlphaController extends ChangeNotifier {
       Map<String, dynamic>.from(data['profile'] as Map? ?? {});
   // Key card presentation data (public material): identicon seed + genesis
   // digest, projected by alpha-ui.mjs; null until the vault is unlocked.
-  Map<String, dynamic>? get key =>
-      data['key'] == null ? null : Map<String, dynamic>.from(data['key'] as Map);
+  Map<String, dynamic>? get key => data['key'] == null
+      ? null
+      : Map<String, dynamic>.from(data['key'] as Map);
   String get platform => data['platform'] as String? ?? 'desktop';
   // Проекция экрана восстановления (mode:'recovery'): шаги, имя файла и
   // честные ошибки из JS-ядра. Пакет, ключи и фразы в проекцию не попадают.
@@ -46,7 +50,8 @@ class AlphaController extends ChangeNotifier {
     final peer = peers
         .where((p) => p['account'] == account)
         .map((p) => p['name'] as String?)
-        .firstWhere((name) => name != null && name.isNotEmpty, orElse: () => null);
+        .firstWhere((name) => name != null && name.isNotEmpty,
+            orElse: () => null);
     return peer ?? account;
   }
 
@@ -70,7 +75,8 @@ class AlphaController extends ChangeNotifier {
     if (digest.isEmpty) return null;
     final cached = _peerAvatars[account];
     if (cached != null && cached.$1 == digest) return cached.$2;
-    final result = (await dispatch('peer.avatar', {'account': account})) as Map?;
+    final result =
+        (await dispatch('peer.avatar', {'account': account})) as Map?;
     final image = result?['image'] as String?;
     final bytes = image == null ? null : base64Decode(image);
     _peerAvatars[account] = (digest, bytes);
@@ -81,13 +87,16 @@ class AlphaController extends ChangeNotifier {
     final digest = _peerAvatars[account]?.$1;
     if (digest == null || digest.isEmpty) return null;
     return AvatarFrame.values.firstWhere(
-        (f) => f.name == (peers
-                .where((p) => p['account'] == account)
-                .map((p) => p['frame'] as String?)
-                .firstWhere((f) => f != null, orElse: () => null) ??
-            'none'),
+        (f) =>
+            f.name ==
+            (peers
+                    .where((p) => p['account'] == account)
+                    .map((p) => p['frame'] as String?)
+                    .firstWhere((f) => f != null, orElse: () => null) ??
+                'none'),
         orElse: () => AvatarFrame.none);
   }
+
   Map<String, dynamic> get positions =>
       Map<String, dynamic>.from(data['positions'] as Map? ?? {});
   Map<String, dynamic> get readUntil =>
@@ -97,22 +106,45 @@ class AlphaController extends ChangeNotifier {
           .map((v) => Map<String, dynamic>.from(v as Map))
           .toList();
   void apply(Map<String, dynamic> value) {
+    final retainMessages = value['messagesUnchanged'] == true &&
+        value['account'] == data['account'] &&
+        !value.containsKey('messages');
     data = value;
+    if (!retainMessages) {
+      _messages = List.unmodifiable(_maps(data['messages']));
+      _byPeer.clear();
+      for (final message in _messages) {
+        final from = message['from'];
+        final to = message['to'];
+        final peer = from == account ? to : from;
+        if (peer is String && (to == account || from == account)) {
+          (_byPeer[peer] ??= []).add(message);
+        }
+      }
+      for (final entry in _byPeer.entries) {
+        entry.value.sort(
+            (a, b) => (a['createdAt'] as num).compareTo(b['createdAt'] as num));
+      }
+    }
+    _unread.clear();
     notifyListeners();
   }
 
-  List<Map<String, dynamic>> conversation(String peer) => messages
-      .where((m) => peer == account
-          // Favorites (self-chat): only messages addressed to yourself.
-          ? (m['from'] == peer && m['to'] == peer)
-          : (m['from'] == peer || m['to'] == peer))
-      .toList()
-    ..sort((a, b) => (a['createdAt'] as num).compareTo(b['createdAt'] as num));
-  int unread(String peer) => conversation(peer)
-      .where((m) =>
-          m['from'] == peer &&
-          (m['createdAt'] as num) > ((readUntil[peer] as num?) ?? 0))
-      .length;
+  List<Map<String, dynamic>> conversation(String peer) =>
+      _byPeer[peer] ?? const [];
+
+  int unread(String peer) => _unread.putIfAbsent(peer, () {
+        final marks = data['readUntil'] as Map?;
+        final until = (marks?[peer] as num?) ?? 0;
+        var count = 0;
+        final messages = conversation(peer);
+        for (var index = messages.length - 1; index >= 0; index--) {
+          final message = messages[index];
+          if ((message['createdAt'] as num) <= until) break;
+          if (message['from'] == peer) count++;
+        }
+        return count;
+      });
   bool pinned(String peer) =>
       peers.any((p) => p['account'] == peer && p['pinned'] == true);
   // TOFU-контакт закреплён автоматически, но отпечаток ещё не сверен вручную.
@@ -132,6 +164,7 @@ class AlphaController extends ChangeNotifier {
             _ => 'sent'
           };
   }
+
   static String delivery(Map<String, dynamic> m) {
     if (m['status'] == 'received') {
       return m['readAt'] != null ? 'Прочитано' : 'Получено на это устройство';

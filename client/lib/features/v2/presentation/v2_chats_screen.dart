@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:shade/core/services/device_v2/protocol.dart';
+import 'package:shade/core/services/device_v2/transport.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 import 'package:shade/core/widgets/shade_chat_list.dart';
 import 'package:shade/core/widgets/avatar_view.dart';
@@ -17,6 +18,25 @@ import 'package:shade/core/widgets/shade_ui.dart';
 
 import 'v2_social.dart';
 import 'v2_providers.dart';
+
+String _contactError(Object error) {
+  if (error is ProtocolException) {
+    return switch (error.reason) {
+      'Genesis digest mismatch' => 'Код не совпал. Попросите друга скопировать его ещё раз.',
+      'Pinned contact changed' || 'Directory rollback or fork' =>
+        'Ключи контакта изменились. Сверьте код безопасности с другом.',
+      _ => 'Не удалось проверить каталог устройств контакта.',
+    };
+  }
+  if (error is AlphaTransportException) {
+    if (error.status == 401) return 'Сессия истекла. Войдите в Shade ещё раз.';
+    if (error.status == 429 || error.code == 'rate_limited') {
+      return 'Слишком много запросов. Попробуйте через минуту.';
+    }
+    return 'Сервер отклонил запрос контакта (${error.code}). Проверьте никнейм.';
+  }
+  return 'Не удалось загрузить контакт. Проверьте подключение и повторите попытку.';
+}
 
 class V2ChatsScreen extends ConsumerStatefulWidget {
   const V2ChatsScreen({super.key});
@@ -335,9 +355,7 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
                                   if (!ctx.mounted) return;
                                   setDialogState(() {
                                     busy = false;
-                                    error = '$e'.contains('mismatch')
-                                        ? 'Код не совпал. Попросите друга скопировать его ещё раз.'
-                                        : 'Не удалось подтвердить контакт. Проверьте никнейм и подключение к интернету.';
+                                    error = _contactError(e);
                                   });
                                 }
                               },

@@ -374,7 +374,8 @@ class DeviceV2Verifier {
   /// verifyHistory: полная цепочка каталогов с genesis и checkpoint.
   Future<Map<String, dynamic>> verifyHistory(List<dynamic> history,
       String trustedRoot, Map<String, dynamic>? checkpoint,
-      {int? now, Map<String, dynamic>? genesis}) async {
+      {int? now, Map<String, dynamic>? genesis,
+      bool requireCurrentLease = true}) async {
     now ??= DateTime.now().millisecondsSinceEpoch;
     final genesisDigest =
         genesis != null ? await verifyGenesis(genesis, trustedRoot) : null;
@@ -455,7 +456,8 @@ class DeviceV2Verifier {
     }
     final latest = history.last as Map<String, dynamic>;
     check((latest['issuedAt'] as int) <= now + clockSkewMs &&
-        (latest['expiresAt'] as int) > now, 'Expired directory lease');
+        (!requireCurrentLease || (latest['expiresAt'] as int) > now),
+        'Expired directory lease');
     if (checkpoint != null) {
       check(checkpoint['account'] == latest['account'] &&
           checkpoint['rootFingerprint'] == latest['rootFingerprint'] &&
