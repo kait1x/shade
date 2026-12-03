@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 
 import 'chat_location_map.dart';
+import 'chat_photo_size.dart';
 
 bool groupChatMessages(DateTime a, DateTime b) =>
     DateUtils.isSameDay(a, b) &&
@@ -24,6 +25,7 @@ class MessageBubble extends StatefulWidget {
   final bool isImage;
   final bool imageLoading;
   final Uint8List? imageData;
+  final double? photoRatio;
   final String? deliveryLabel;
   final String status; // 'sent', 'delivered', 'read'
   final VoidCallback? onLongPress;
@@ -46,6 +48,7 @@ class MessageBubble extends StatefulWidget {
     this.isImage = false,
     this.imageLoading = false,
     this.imageData,
+    this.photoRatio,
     this.status = 'sent',
     this.deliveryLabel,
     this.onLongPress,
@@ -104,16 +107,26 @@ class _MessageBubbleState extends State<MessageBubble> {
 
   Widget _photoPreview(BuildContext context, BoxConstraints bounds,
       Uint8List? bytes, Widget metadata) {
-    // All stages share one slot. The frame fits inside it at its own ratio.
-    final width = (bounds.maxWidth * .64).clamp(0.0, 440.0);
-    final height = math.min(width, 300.0);
+    final maxWidth = (bounds.maxWidth * .64).clamp(0.0, 440.0);
+    final maxHeight = math.min(maxWidth, 300.0);
+    final ratio =
+        widget.photoRatio ?? (bytes == null ? null : chatPhotoRatio(bytes));
+    final size = applyBoxFit(
+            BoxFit.contain, Size(ratio ?? 4 / 3, 1), Size(maxWidth, maxHeight))
+        .destination;
+    final width = size.width;
+    final height = size.height;
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
     final preview = bytes == null
         ? null
         : _BoundedPhotoImage(
             bytes,
-            maxWidth: (width * pixelRatio).ceil().clamp(1, 1080),
-            maxHeight: (height * pixelRatio).ceil().clamp(1, 1080),
+            maxWidth: ((ratio == null ? maxWidth : width) * pixelRatio)
+                .ceil()
+                .clamp(1, 1080),
+            maxHeight: ((ratio == null ? maxHeight : height) * pixelRatio)
+                .ceil()
+                .clamp(1, 1080),
           );
     Widget statusPlate() => DecoratedBox(
           key: const ValueKey('photo-metadata'),
@@ -134,53 +147,54 @@ class _MessageBubbleState extends State<MessageBubble> {
                       loading ? 'Загрузка фото' : 'Фото недоступно')),
           Positioned(right: 6, bottom: 6, child: statusPlate()),
         ]);
-    return SizedBox(
-      key: const ValueKey('photo-slot'),
-      width: width,
-      height: height,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: preview == null
-            ? placeholder(loading: widget.imageLoading)
-            : Align(
-                alignment: widget.isMine
-                    ? Alignment.bottomRight
-                    : Alignment.bottomLeft,
-                child: HeroMode(
-                  enabled: !MediaQuery.disableAnimationsOf(context),
-                  child: Hero(
-                    tag: _photoHeroTag,
-                    child: Image(
-                      image: preview,
-                      fit: BoxFit.contain,
-                      semanticLabel: 'Открыть фото',
-                      frameBuilder: (_, child, frame, __) {
-                        if (frame == null) {
-                          return SizedBox.expand(
-                              child: placeholder(loading: true));
-                        }
-                        return ClipRRect(
-                          borderRadius: BorderRadius.circular(14),
-                          child: Stack(children: [
-                            GestureDetector(
-                                key: _photoKey,
-                                onTap: () => _openPhoto(bytes!, preview),
-                                child: child),
-                            Positioned(
-                                right: 6,
-                                bottom: 6,
-                                child: IgnorePointer(child: statusPlate())),
-                          ]),
-                        );
-                      },
-                      errorBuilder: (_, __, ___) =>
-                          SizedBox.expand(child: placeholder(loading: false)),
-                    ),
-                  ),
-                ),
-              ),
+    Widget slot(Widget child) => SizedBox.fromSize(
+          key: ratio == null || preview == null
+              ? const ValueKey('photo-slot')
+              : null,
+          size: size,
+          child:
+              ClipRRect(borderRadius: BorderRadius.circular(14), child: child),
+        );
+    if (preview == null) return slot(placeholder(loading: widget.imageLoading));
+    final photo = HeroMode(
+      enabled: !MediaQuery.disableAnimationsOf(context),
+      child: Hero(
+        tag: _photoHeroTag,
+        child: Image(
+          image: preview,
+          width: ratio == null ? null : width,
+          height: ratio == null ? null : height,
+          fit: BoxFit.contain,
+          semanticLabel: 'Открыть фото',
+          frameBuilder: (_, child, frame, __) {
+            if (frame == null) return slot(placeholder(loading: true));
+            return ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: Stack(children: [
+                GestureDetector(
+                    key: _photoKey,
+                    onTap: () => _openPhoto(bytes!, preview),
+                    child: child),
+                Positioned(
+                    right: 6,
+                    bottom: 6,
+                    child: IgnorePointer(child: statusPlate())),
+              ]),
+            );
+          },
+          errorBuilder: (_, __, ___) => slot(placeholder(loading: false)),
+        ),
       ),
     );
+    // An unrecognized header may still be supported by the platform codec.
+    if (ratio == null) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
+        child: photo,
+      );
+    }
+    return SizedBox.fromSize(
+        key: const ValueKey('photo-slot'), size: size, child: photo);
   }
 
   void _press(bool value) {

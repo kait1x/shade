@@ -117,6 +117,7 @@ void main() {
                   isMine: true,
                   isImage: true,
                   imageLoading: data == null,
+                  photoRatio: 1.5,
                   imageData: data,
                   status: 'read')),
         ));
@@ -162,6 +163,8 @@ void main() {
       expect(tester.widget<Image>(finder).fit, BoxFit.contain);
       final size = tester.getSize(finder);
       expect(size.aspectRatio, closeTo(ratio, .025));
+      final slot = find.byKey(const ValueKey('photo-slot')).at(index);
+      expect(tester.getSize(slot).aspectRatio, closeTo(ratio, .025));
       expect(size.width, lessThanOrEqualTo(240));
       expect(size.height, lessThanOrEqualTo(460));
       final raster = tester

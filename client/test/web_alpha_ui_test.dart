@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -9,6 +10,8 @@ import 'package:shade/features/stickers/aluminium.dart';
 import 'package:shade/features/chats/presentation/widgets/voice_waveform.dart';
 import 'package:shade/features/web/presentation/alpha_app.dart';
 import 'package:shade/features/web/presentation/alpha_controller.dart';
+
+import 'message_bubble_photo_test.dart' show loadPhotos, photoBytes;
 
 void main() {
   // PopScope<T> runtime types are invariant in Dart, so find.byType(PopScope)
@@ -73,6 +76,52 @@ void main() {
     expect(actions['voice.record'], {'account': 'bob'});
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
+  });
+
+  testWidgets('PWA old photo keeps its exact slot while its bytes load',
+      (tester) async {
+    final photo = Completer<String>();
+    final bytes = photoBytes(800, 400);
+    final encoded = base64Encode(bytes);
+    final controller = AlphaController((action, payload) async =>
+        action == 'message.photo' ? await photo.future : null)
+      ..apply({
+        'account': 'alice',
+        'selected': 'bob',
+        'connected': true,
+        'peers': [
+          {'account': 'bob', 'pinned': true}
+        ],
+        'messages': [
+          {
+            'ref': 'older-photo',
+            'from': 'alice',
+            'to': 'bob',
+            'createdAt': 1700000000000,
+            'status': 'accepted',
+            'media': {
+              'mime': 'image/jpeg',
+              'photoHeader': encoded.substring(0, 512)
+            }
+          },
+        ],
+      });
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(ShadeAlphaApp(controller: controller));
+    await tester.pumpAndSettle();
+    final slot = find.byKey(const ValueKey('photo-slot'));
+    final reserved = tester.getSize(slot);
+    expect(reserved.aspectRatio, closeTo(2, .005));
+    photo.complete(encoded);
+    await tester.pumpAndSettle();
+    await loadPhotos(
+        tester,
+        find.byWidgetPredicate((widget) =>
+            widget is Image && widget.semanticLabel == 'Открыть фото'));
+    expect(tester.getSize(slot), reserved);
+    expect(tester.getSize(find.byKey(const ValueKey('photo-metadata'))).height,
+        lessThan(30));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('web voice follows measured samples, play, seek, pause and end',

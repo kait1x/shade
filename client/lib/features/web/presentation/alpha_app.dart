@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show FontFeature;
+import 'package:shade/features/chats/presentation/widgets/chat_photo_size.dart';
 import 'package:shade/features/chats/presentation/widgets/chat_message_menu.dart';
 import 'package:shade/features/chats/presentation/widgets/voice_waveform.dart';
 import 'package:shade/features/chats/presentation/widgets/conversation_title.dart';
@@ -22,6 +23,14 @@ import 'alpha_avatar_editor.dart';
 import 'alpha_controller.dart';
 import 'alpha_sticker_backend.dart';
 import 'recovery_screen.dart';
+
+double? _photoRatio(String header) {
+  try {
+    return chatPhotoRatio(base64Decode(header));
+  } on FormatException {
+    return null;
+  }
+}
 
 bool _isVoiceMedia(Object? media) =>
     media is Map && (media['mime'] as String?)?.startsWith('audio/') == true;
@@ -1069,6 +1078,10 @@ class _ConversationState extends State<_Conversation>
                                                 (items[items.length - 2 - i]
                                                         ['createdAt'] as num)
                                                     .toInt()));
+                                    final header = media?['photoHeader'];
+                                    final ratio = header is String && header.length <= 1024
+                                        ? _photoRatio(header)
+                                        : null;
                                     Widget bubble(Uint8List? bytes,
                                             {bool loading = false}) =>
                                         MessageBubble(
@@ -1080,6 +1093,7 @@ class _ConversationState extends State<_Conversation>
                                             isEncrypted: true,
                                             isImage: media != null && !voice,
                                             imageData: bytes,
+                                            photoRatio: ratio,
                                             imageLoading: loading,
                                             onOpenLocation: m['text'] is String &&
                                                     (m['text'] as String)

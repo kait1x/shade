@@ -32,6 +32,41 @@ function showToast(text, open) {
   toastTimer = setTimeout(hideToast, 4000);
 }
 function hideToast() { clearTimeout(toastTimer); document.querySelector('#toast').hidden = true; }
+// Project just the header. Jump over older JPEGs' APP/EXIF segments in
+// the stored base64, without reading or transferring the compressed pixels.
+function photoHeader(encoded) {
+  if (typeof encoded !== 'string') return undefined;
+  if (!encoded.startsWith('/9j/')) return encoded.slice(0, 40);
+  const read = (offset, length) => {
+    const start = Math.floor(offset / 3) * 4;
+    const end = Math.ceil((offset + length) / 3) * 4;
+    return atob(encoded.slice(start, end)).slice(offset % 3, offset % 3 + length);
+  };
+  try {
+    let offset = 2;
+    for (let scanned = 0; scanned < 1024; scanned++) {
+      const segment = read(offset, 9);
+      if (segment.length < 9 || segment.charCodeAt(0) !== 255) break;
+      const marker = segment.charCodeAt(1);
+      if (marker === 255) { offset++; continue; }
+      if (marker === 0xda || marker === 0xd9) break;
+      const length = segment.charCodeAt(2) * 256 + segment.charCodeAt(3);
+      if (length < 2) break;
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 &&
+          marker !== 0xc8 && marker !== 0xcc && length >= 7) {
+        return btoa('\xff\xd8' + segment);
+      }
+      offset += 2 + length;
+    }
+  } catch { /* Invalid images still go through normal error handling. */ }
+  return undefined;
+}
+
+function projectedMedia(media) {
+  if (!media || (!compactChat && !voiceMime(media.mime))) return media;
+  return { mime: media.mime, photoHeader: voiceMime(media.mime) ? undefined : photoHeader(media.data) };
+}
+
 const toastShown = new Map();
 function announceIncoming() {
   if (!client.state || !client.session) return;
@@ -1460,7 +1495,7 @@ function renderNow() {
       messages: messageSource.filter(message => !message.reaction)
         .map(({ref,from,to,text,reply,createdAt,status,devices,media,readAt,chunkRefs}) =>
         ({ref,from,to,text,reply,createdAt,status,devices, ...reactions.get(ref),
-          media: media && (compactChat || voiceMime(media.mime)) ? { mime: media.mime } : media,readAt,
+          media: projectedMedia(media), readAt,
           chunkRefs: media && chunkRefs ? chunkRefs.length : undefined})),
     }),
     notes: client.state.notes ?? {},
