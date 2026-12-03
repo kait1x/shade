@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../feed/shade_feed.dart';
+import '../../profile/presentation/shade_social_profile.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -26,7 +26,15 @@ class V2ProfileScreen extends ConsumerWidget {
     final profile = result.valueOrNull;
     return Scaffold(
       backgroundColor: context.shadeColor(ShadeColors.black),
-      appBar: profile == null ? AppBar(title: const Text('Профиль')) : null,
+      appBar: profile == null
+          ? AppBar(title: const Text('Профиль'), actions: [
+              IconButton(
+                tooltip: 'Настройки',
+                icon: const Icon(Icons.settings_outlined),
+                onPressed: () => context.push('/settings'),
+              ),
+            ])
+          : null,
       body: profile != null
           ? _ProfileBody(profile: profile)
           : result.when(
@@ -54,34 +62,73 @@ class V2ProfileScreen extends ConsumerWidget {
 
 class _ProfileBody extends ConsumerWidget {
   const _ProfileBody({required this.profile});
-
   final V2ProfileView profile;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final account = profile.account;
     final social = ref.watch(v2SocialProvider);
+    final public = ref.watch(publicProfileProvider(account)).valueOrNull;
+    final session = ref.watch(v2PublicSessionProvider).valueOrNull;
+    final handle = session?.containsKey('handle') == true
+        ? session!['handle'] as String?
+        : public == null
+            ? account
+            : public.handle;
+    if (social == null) {
+      return Center(
+          child: TextButton.icon(
+        onPressed: () => context.push('/settings'),
+        icon: const Icon(Icons.settings_outlined),
+        label: const Text('Настройки'),
+      ));
+    }
+    final name =
+        public?.name.isNotEmpty == true ? public!.name : handle ?? account;
+    return SafeArea(
+      bottom: false,
+      child: ShadeSocialProfile(
+        key: ValueKey(account),
+        viewer: account,
+        account: account,
+        name: name,
+        tag: handle == null ? 'Публичный ник не назначен' : '@$handle',
+        aliases: (session?['aliases'] as List?)?.cast<String>() ??
+            public?.aliases ??
+            const [],
+        avatar: AvatarView(
+          name: name,
+          size: 68,
+          image: public?.image,
+          frame: public?.frame ?? AvatarFrame.none,
+        ),
+        editName: (editor) =>
+            editV2ProfileName(editor, ref, social, account, public?.name ?? ''),
+        editAvatar: (editor) =>
+            editV2ProfileAvatar(editor, ref, social, account, public),
+        settings: () => context.push('/settings'),
+        request: social.feed,
+        bottomPadding: 92,
+        collection:
+            StickerCollection(username: account, owner: true, backend: social),
+      ),
+    );
+  }
+}
+
+class V2AccountDetails extends ConsumerWidget {
+  const V2AccountDetails({super.key, required this.profile});
+  final V2ProfileView profile;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final push = ref.watch(androidPushProvider);
     final email = ref.watch(v2EmailProvider).asData?.value;
-    final remote =
-        ref.watch(publicProfileProvider(profile.account)).valueOrNull;
-    final session = ref.watch(v2PublicSessionProvider).valueOrNull;
-    final publicName = session?.containsKey('handle') == true
-        ? session!['handle'] as String?
-        : profile.account;
-    final handle = publicName == null
-        ? 'Публичный ник не назначен'
-        : '@$publicName';
-    final name = publicName ?? profile.account;
-    final aliases = (session?['aliases'] as List?)?.cast<String>() ?? const <String>[];
-    final visibleName = remote?.name.isNotEmpty == true
-        ? remote!.name
-        : name.isEmpty
-            ? 'Shade'
-            : name[0].toUpperCase() + name.substring(1);
     final fingerprint = profile.genesisDigest;
-    final pairs = RegExp(r'[0-9a-fA-F]{2}').allMatches(fingerprint);
-    final bytes =
-        pairs.map((pair) => int.parse(pair.group(0)!, radix: 16)).toList();
+    final bytes = [
+      for (final pair in RegExp(r'[0-9a-fA-F]{2}').allMatches(fingerprint))
+        int.parse(pair.group(0)!, radix: 16),
+    ];
     final preview = RegExp(r'.{1,4}')
         .allMatches(fingerprint.toUpperCase())
         .take(4)
@@ -89,201 +136,104 @@ class _ProfileBody extends ConsumerWidget {
         .join(' ');
     final lease = DateTime.fromMillisecondsSinceEpoch(profile.leaseExpiresAt);
     final localizations = MaterialLocalizations.of(context);
-
-    final frame = remote?.frame ?? AvatarFrame.none;
-
-    return CustomScrollView(
-      slivers: [
-        ShadeProfileHeader(
-          visibleName: visibleName,
-          handle: handle,
-          smallAvatar: AvatarView(
-              name: visibleName, size: 34, image: remote?.image, frame: frame),
-          largeAvatar: ProfileEditorControl(
-            profile.account,
-            avatar: AvatarView(
-                name: visibleName,
-                size: 108,
-                image: remote?.image,
-                frame: frame),
-          ),
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 20),
+      const ShadeProfileSection('Информация об аккаунте'),
+      const SizedBox(height: 8),
+      ShadeProfileCard(children: [
+        if (email != null && email.isNotEmpty)
+          ListTile(
+              leading: const Icon(Icons.mail_outline),
+              title: Text(email),
+              subtitle: const Text('Google-аккаунт')),
+        ListTile(
+          leading: const Icon(Icons.phone_android_rounded),
+          title: const Text('Это устройство'),
+          subtitle: Text(profile.sessionId == 'primary'
+              ? 'Основное устройство'
+              : 'Подключено к аккаунту'),
         ),
-        SliverToBoxAdapter(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                    20, 4, 20, 32 + MediaQuery.paddingOf(context).bottom),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (social != null)
-                        ListTile(
-                          leading: const Icon(Icons.dynamic_feed_outlined),
-                          title: const Text('Мои публикации'),
-                          onTap: () => ShadeFeed.profile(
-                              context, name, name, social.feed,
-                              avatar: V2Social.feedAvatar),
-                        ),
-                      Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                                child: ProfileEditorControl(profile.account)),
-                            const SizedBox(width: 10),
-                            Expanded(
-                                child: ShadeProfileAction(
-                                    Icons.copy_outlined,
-                                    'Скопировать',
-                                    () => _copy(context, handle,
-                                        'Никнейм скопирован'))),
-                            const SizedBox(width: 10),
-                            Expanded(
-                                child: ShadeProfileAction(
-                                    Icons.qr_code_2_rounded,
-                                    'Мой ключ',
-                                    () => _showKey(context))),
-                          ]),
-                      const SizedBox(height: 22),
-                      const ShadeProfileSection('Информация'),
-                      const SizedBox(height: 8),
-                      ShadeProfileCard(children: [
-                        if (social != null)
-                          ProfileEditorControl(profile.account,
-                              avatarShortcut: true),
-                        ListTile(
-                          leading: const Icon(Icons.alternate_email_rounded),
-                          title: Text(handle),
-                          subtitle: aliases.isEmpty
-                              ? const Text('Имя пользователя')
-                              : SelectableText('Также ${aliases.map((name) => '@$name').join(', ')}'),
-                          onTap: () =>
-                              _copy(context, handle, 'Никнейм скопирован'),
-                        ),
-                        if (email != null && email.isNotEmpty)
-                          ListTile(
-                              leading: const Icon(Icons.mail_outline),
-                              title: Text(email),
-                              subtitle: const Text('Google-аккаунт')),
-                        ListTile(
-                          leading: const Icon(Icons.phone_android_rounded),
-                          title: const Text('Это устройство'),
-                          subtitle: Text(profile.sessionId == 'primary'
-                              ? 'Основное устройство'
-                              : 'Подключено к аккаунту'),
-                        ),
-                      ]),
-                      const SizedBox(height: 22),
-                      const ShadeProfileSection('Безопасность'),
-                      const SizedBox(height: 10),
-                      Material(
-                        color: context.shadeColor(ShadeColors.surfaceCard),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
-                          side: BorderSide(
-                              color:
-                                  context.shadeColor(ShadeColors.greyBorder)),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.all(14),
-                          leading: bytes.isEmpty
-                              ? const Icon(Icons.shield_outlined)
-                              : ShadeKeyIdenticon(bytes: bytes, size: 48),
-                          title: const Text('Код безопасности',
-                              style: TextStyle(fontWeight: FontWeight.w700)),
-                          subtitle: Text(
-                              preview.isEmpty ? 'Посмотреть код' : '$preview…',
-                              style: TextStyle(
-                                  color: context
-                                      .shadeColor(ShadeColors.textSecondary),
-                                  letterSpacing: .6)),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => _showKey(context),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (social != null)
-                        StickerCollection(
-                            username: profile.account,
-                            owner: true,
-                            backend: social),
-                      const SizedBox(height: 22),
-                      const ShadeProfileSection('Устройства и доступ'),
-                      const SizedBox(height: 8),
-                      ShadeProfileCard(children: [
-                        ListTile(
-                          leading: const Icon(Icons.devices_outlined),
-                          title: const Text('Устройства'),
-                          subtitle: const Text(
-                              'Подключение, переписка и файл восстановления'),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => context.push('/devices'),
-                        ),
-                        ExpansionTile(
-                          title: const Text('Сведения об устройствах'),
-                          leading: const Icon(Icons.info_outline_rounded),
-                          shape: const Border(),
-                          collapsedShape: const Border(),
-                          children: [
-                            ListTile(
-                              title: const Text('Подключённые устройства'),
-                              subtitle:
-                                  Text('${profile.deviceCount} в каталоге'),
-                              onTap: () => context.push('/devices'),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                            ),
-                            ListTile(
-                              title: Text('Ревизия ${profile.revision}'),
-                              subtitle: Text(
-                                  'Проверено до ${localizations.formatCompactDate(lease)} · ${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(lease))}'),
-                            ),
-                          ],
-                        ),
-                      ]),
-                      const SizedBox(height: 16),
-                      TextButton(
-                          onPressed: () async {
-                            final ok = await showDialog<bool>(
-                                context: context,
-                                builder: (ctx) => AlertDialog(
-                                        title: const Text('Выйти из Shade?'),
-                                        content: const Text(
-                                            'История останется на этом телефоне. Откройте её при следующем входе в тот же аккаунт.'),
-                                        actions: [
-                                          TextButton(
-                                              onPressed: () =>
-                                                  Navigator.pop(ctx, false),
-                                              child: const Text('Отмена')),
-                                          FilledButton(
-                                              onPressed: () =>
-                                                  Navigator.pop(ctx, true),
-                                              child: const Text('Выйти'))
-                                        ]));
-                            if (ok != true || !context.mounted) return;
-                            final session =
-                                ref.read(v2SessionProvider.notifier);
-                            try {
-                              if (push?.enabled == true)
-                                await push!.setEnabled(false);
-                              await session.logout();
-                            } catch (_) {
-                              if (context.mounted)
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                        content: Text(
-                                            'Не удалось завершить сессию. Проверьте подключение.')));
-                            }
-                          },
-                          child: const Text('Выйти из аккаунта')),
-                    ]),
-              ),
+      ]),
+      const SizedBox(height: 22),
+      const ShadeProfileSection('Безопасность'),
+      const SizedBox(height: 10),
+      Material(
+        color: context.shadeColor(ShadeColors.surfaceCard),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: context.shadeColor(ShadeColors.greyBorder)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          contentPadding: const EdgeInsets.all(14),
+          leading: bytes.isEmpty
+              ? const Icon(Icons.shield_outlined)
+              : ShadeKeyIdenticon(bytes: bytes, size: 48),
+          title: const Text('Код безопасности',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(preview.isEmpty ? 'Посмотреть код' : '$preview…',
+              style: TextStyle(
+                  color: context.shadeColor(ShadeColors.textSecondary),
+                  letterSpacing: .6)),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => _showKey(context),
+        ),
+      ),
+      const SizedBox(height: 20),
+      const ShadeProfileSection('Устройства и доступ'),
+      const SizedBox(height: 8),
+      ShadeProfileCard(children: [
+        ExpansionTile(
+          title: const Text('Сведения об устройствах'),
+          leading: const Icon(Icons.info_outline_rounded),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          children: [
+            ListTile(
+              title: const Text('Подключённые устройства'),
+              subtitle: Text('${profile.deviceCount} в каталоге'),
+              onTap: () => context.push('/devices'),
+              trailing: const Icon(Icons.chevron_right_rounded),
             ),
-          ),
+            ListTile(
+              title: Text('Ревизия ${profile.revision}'),
+              subtitle: Text(
+                  'Проверено до ${localizations.formatCompactDate(lease)} · ${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(lease))}'),
+            ),
+          ],
         ),
-      ],
-    );
+      ]),
+      const SizedBox(height: 16),
+      TextButton(
+          onPressed: () async {
+            final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                        title: const Text('Выйти из Shade?'),
+                        content: const Text(
+                            'История останется на этом телефоне. Откройте её при следующем входе в тот же аккаунт.'),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Отмена')),
+                          FilledButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Выйти'))
+                        ]));
+            if (ok != true || !context.mounted) return;
+            final session = ref.read(v2SessionProvider.notifier);
+            try {
+              if (push?.enabled == true) await push!.setEnabled(false);
+              await session.logout();
+            } catch (_) {
+              if (context.mounted)
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text(
+                        'Не удалось завершить сессию. Проверьте подключение.')));
+            }
+          },
+          child: const Text('Выйти из аккаунта')),
+    ]);
   }
 
   Future<void> _showKey(BuildContext context) async {

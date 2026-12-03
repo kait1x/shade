@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:shade/core/theme/shade_theme.dart';
+import 'package:shade/core/widgets/shade_motion.dart';
 import 'repository.dart';
 import 'vinyl.dart';
 import 'aluminium.dart';
@@ -130,13 +132,26 @@ class _CollectionState extends State<StickerCollection> {
   Widget build(BuildContext ctx) {
     final gifts = data?.gifts ?? [];
     return Padding(
-        padding: const EdgeInsets.only(top: 20),
+        padding: const EdgeInsets.only(top: 6),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
             Expanded(
-                child: Text('Подарки',
-                    style: Theme.of(ctx).textTheme.titleMedium)),
+                child: Text('Коллекция',
+                    style: Theme.of(ctx)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700))),
+            if (widget.owner && !book && data != null)
+              TextButton.icon(
+                icon: Icon(editing ? Icons.check : Icons.tune, size: 16),
+                onPressed: busy
+                    ? null
+                    : editing
+                        ? save
+                        : startEdit,
+                label: Text(editing ? 'Готово' : 'Оформить'),
+              ),
             if (!widget.owner)
               TextButton.icon(
                   onPressed: () async {
@@ -155,28 +170,20 @@ class _CollectionState extends State<StickerCollection> {
           ]),
           if (!editing)
             Wrap(spacing: 6, children: [
-              ChoiceChip(
-                  label: const Text('Стена'),
-                  selected: !book,
-                  onSelected: (_) => setState(() => book = false)),
-              ChoiceChip(
-                  label: const Text('Книжка'),
-                  selected: book,
-                  onSelected: (_) => setState(() => book = true)),
+              _CollectionMode(
+                book: book,
+                onChanged: (value) => setState(() => book = value),
+              ),
               if (!busy)
                 IconButton(
                     tooltip: 'Обновить подарки',
-                    icon: const Icon(Icons.refresh),
+                    icon: const Icon(Icons.refresh, size: 18),
                     onPressed: load)
             ]),
+          if (!editing) const SizedBox(height: 8),
           if (error != null)
             Text(error!, style: const TextStyle(color: Colors.redAccent)),
           if (busy) const LinearProgressIndicator(),
-          if (!busy && data != null && gifts.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 10),
-              child: Text('Здесь появятся стикеры, которые вам подарят.'),
-            ),
           if (book) ...[
             if (data != null) _book(gifts),
           ] else ...[
@@ -264,39 +271,29 @@ class _CollectionState extends State<StickerCollection> {
                                                 stamp(giftsById[p.id]!.art))))))
                   ]));
             }),
-            if (widget.owner && data != null)
+            if (widget.owner && data != null && editing)
               Wrap(spacing: 8, children: [
-                TextButton.icon(
-                    icon: Icon(editing ? Icons.check : Icons.tune, size: 16),
+                TextButton(
                     onPressed: busy
                         ? null
-                        : editing
-                            ? save
-                            : startEdit,
-                    label: Text(editing ? 'Готово' : 'Оформить')),
-                if (editing) ...[
+                        : () {
+                            setState(() {
+                              wall = data!.wall;
+                              editing = false;
+                              error = null;
+                              selected = null;
+                            });
+                          },
+                    child: const Text('Отмена')),
+                if (selected != null)
                   TextButton(
                       onPressed: busy
                           ? null
-                          : () {
-                              setState(() {
-                                wall = data!.wall;
-                                editing = false;
-                                error = null;
+                          : () => setState(() {
+                                wall.removeWhere((v) => v.id == selected);
                                 selected = null;
-                              });
-                            },
-                      child: const Text('Отмена')),
-                  if (selected != null)
-                    TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => setState(() {
-                                  wall.removeWhere((v) => v.id == selected);
-                                  selected = null;
-                                }),
-                        child: const Text('Снять'))
-                ]
+                              }),
+                      child: const Text('Снять'))
               ]),
             if (editing)
               SingleChildScrollView(
@@ -310,7 +307,16 @@ class _CollectionState extends State<StickerCollection> {
                               padding: const EdgeInsets.all(5),
                               child: stamp(g.art)))
                   ]))
-          ]
+          ],
+          if (!busy && data != null && gifts.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text('Здесь появятся подаренные стикеры',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
+            ),
         ]));
   }
 
@@ -386,6 +392,99 @@ class _CollectionState extends State<StickerCollection> {
                   ]))),
       Text('${page + 1} / $pages')
     ]);
+  }
+}
+
+class _CollectionMode extends StatelessWidget {
+  const _CollectionMode({required this.book, required this.onChanged});
+
+  final bool book;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 184,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: context.shadeColor(ShadeColors.surfaceCard),
+            borderRadius: BorderRadius.circular(12),
+            border:
+                Border.all(color: context.shadeColor(ShadeColors.greyBorder)),
+          ),
+          child: Stack(children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedAlign(
+                  duration: ShadeMotion.duration(context, 200),
+                  curve: Curves.easeInOutCubic,
+                  alignment: book
+                      ? AlignmentDirectional.centerEnd
+                      : AlignmentDirectional.centerStart,
+                  child: FractionallySizedBox(
+                    widthFactor: .5,
+                    heightFactor: 1,
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: DecoratedBox(
+                          decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(9),
+                        color: context.shadeColor(ShadeColors.surfaceElevated),
+                        border: Border.all(
+                            color: context.shadeColor(ShadeColors.greyBorder)),
+                      )),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Material(
+              type: MaterialType.transparency,
+              child: Row(children: [
+                Expanded(child: _segment(context, 'Стена', false)),
+                Expanded(child: _segment(context, 'Книжка', true)),
+              ]),
+            ),
+          ]),
+        ),
+      );
+
+  Widget _segment(BuildContext context, String label, bool value) {
+    final active = value == book;
+    return Semantics(
+      key: ValueKey('shade-collection-$label'),
+      button: true,
+      selected: active,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () {
+          if (active) return;
+          ShadeMotion.selection(context);
+          onChanged(value);
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: AnimatedDefaultTextStyle(
+                  duration: ShadeMotion.duration(context, 180),
+                  style: TextStyle(
+                    color: context.shadeColor(active
+                        ? ShadeColors.textPrimary
+                        : ShadeColors.textSecondary),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  child: Text(label, maxLines: 1),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

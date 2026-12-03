@@ -147,6 +147,7 @@ export async function createDeviceRegistry({ users, persist, snapshot, clock = D
   return {
     exportSnapshot: () => structuredClone(state),
     feedSnapshot: () => structuredClone(state.feed),
+    socialProfile: account => structuredClone(state.socialProfiles?.['@' + account]),
     deviceIds: account => current(state, account)?.devices.map(device => device.id) || [],
     deliveryFor: ref => state.delivery[ref] ? structuredClone(state.delivery[ref]) : null,
     ackDialogJournal: (account, wanted) => serial(() => {

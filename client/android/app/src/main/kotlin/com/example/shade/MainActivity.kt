@@ -40,6 +40,28 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         chatMedia.attach(flutterEngine.dartExecutor.binaryMessenger)
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.shade.app/profile_share")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "share") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val text = call.arguments as? String
+                if (text.isNullOrBlank()) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                try {
+                    startActivity(Intent.createChooser(send, "SHADE"))
+                    result.success(true)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    result.success(false)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "deriveDatabaseKey" -> {

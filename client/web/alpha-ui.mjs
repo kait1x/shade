@@ -1709,6 +1709,9 @@ async function openApp() {
         case 'retract': await client.retract(data.ref); break;
         case 'sync': await client.sync(); break;
         case 'note': await client.saveNote(data.account, data.text); break;
+        case 'feed.profile':
+        case 'feed.profile.save':
+        case 'feed.video':
         case 'feed.list':
         case 'feed.people':
         case 'feed.follow':

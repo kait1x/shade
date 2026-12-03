@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:shade/core/data/shade_chat_preferences.dart';
 import 'package:shade/core/services/device_v2/protocol.dart';
 import 'package:shade/core/services/device_v2/transport.dart';
 import 'package:shade/core/theme/shade_theme.dart';
@@ -22,8 +23,10 @@ import 'v2_providers.dart';
 String _contactError(Object error) {
   if (error is ProtocolException) {
     return switch (error.reason) {
-      'Genesis digest mismatch' => 'Код не совпал. Попросите друга скопировать его ещё раз.',
-      'Pinned contact changed' || 'Directory rollback or fork' =>
+      'Genesis digest mismatch' =>
+        'Код не совпал. Попросите друга скопировать его ещё раз.',
+      'Pinned contact changed' ||
+      'Directory rollback or fork' =>
         'Ключи контакта изменились. Сверьте код безопасности с другом.',
       _ => 'Не удалось проверить каталог устройств контакта.',
     };
@@ -48,35 +51,17 @@ class V2ChatsScreen extends ConsumerStatefulWidget {
 class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
-  final _compactCompose = ValueNotifier(false);
-  bool _searchVisible = true;
+  late final _preferences =
+      ShadeChatPreferences(ref.read(v2SyncProvider)!.account);
+  ShadeChatFilter _filter = ShadeChatFilter.all;
   bool _navigating = false;
 
   @override
   void dispose() {
     _search.dispose();
     _searchFocus.dispose();
-    _compactCompose.dispose();
+    _preferences.dispose();
     super.dispose();
-  }
-
-  void _toggleSearch() {
-    ShadeMotion.selection(context);
-    final show = !_searchVisible;
-    setState(() => _searchVisible = show);
-    if (show) {
-      _searchFocus.requestFocus();
-    } else {
-      _searchFocus.unfocus();
-      _search.clear();
-      ref.read(v2ChatListProvider.notifier).setQuery('');
-    }
-  }
-
-  bool _handleScroll(ScrollNotification event) {
-    final compact = shadeComposeCompact(event);
-    if (compact != null) _compactCompose.value = compact;
-    return false;
   }
 
   Future<void> _openChat(String peer) async {
@@ -103,60 +88,49 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
-            child: Column(children: [
-              Expanded(
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _handleScroll,
-                  child: CustomScrollView(
-                    key: const PageStorageKey('v2-chats-scroll'),
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    slivers: [
-                      ShadeChatsAppBar(
-                        searchVisible: _searchVisible,
-                        onToggleSearch: _toggleSearch,
-                      ),
-                      SliverToBoxAdapter(
-                        child: Consumer(builder: (context, ref, _) {
-                          final savedOnly = ref.watch(v2ChatListProvider
-                              .select((value) => value.savedOnly));
-                          final actions = ref.read(v2ChatListProvider.notifier);
-                          return ShadeChatsHeader(
-                            searchVisible: _searchVisible,
-                            controller: _search,
-                            focusNode: _searchFocus,
-                            onQueryChanged: actions.setQuery,
-                            savedOnly: savedOnly,
-                            onFilterChanged: actions.filterSaved,
-                          );
-                        }),
-                      ),
-                      Consumer(builder: (context, ref, _) {
-                        final state = ref.watch(v2ChatListProvider);
-                        final sync = ref.watch(v2SyncProvider);
-                        return _content(
-                            state,
-                            ref.read(v2ChatListProvider.notifier),
-                            sync?.account ?? '',
-                            sync?.lastError);
-                      }),
-                    ],
-                  ),
-                ),
-              ),
-              if (!keyboardOpen)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(16, 6, 16, bottomInset + 6),
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: ValueListenableBuilder<bool>(
-                      valueListenable: _compactCompose,
-                      builder: (context, compact, _) => ShadeComposeButton(
-                        compact: compact,
-                        onPressed: () => _startNewChat(context, ref),
-                      ),
+            child: Stack(fit: StackFit.expand, children: [
+              CustomScrollView(
+                key: const PageStorageKey('v2-chats-scroll'),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  const ShadeChatsAppBar(),
+                  SliverToBoxAdapter(
+                    child: ShadeChatsHeader(
+                      controller: _search,
+                      focusNode: _searchFocus,
+                      onQueryChanged:
+                          ref.read(v2ChatListProvider.notifier).setQuery,
+                      filter: _filter,
+                      onFilterChanged: (filter) =>
+                          setState(() => _filter = filter),
                     ),
                   ),
+                  ListenableBuilder(
+                    listenable: _preferences,
+                    builder: (context, _) =>
+                        Consumer(builder: (context, ref, _) {
+                      final state = ref.watch(v2ChatListProvider);
+                      final sync = ref.watch(v2SyncProvider);
+                      return _content(
+                          state,
+                          ref.read(v2ChatListProvider.notifier),
+                          sync?.account ?? '',
+                          sync?.lastError);
+                    }),
+                  ),
+                  SliverToBoxAdapter(
+                    child:
+                        SizedBox(height: keyboardOpen ? 8 : bottomInset + 66),
+                  ),
+                ],
+              ),
+              if (!keyboardOpen)
+                PositionedDirectional(
+                  end: 16,
+                  bottom: bottomInset + 10,
+                  child: ShadeComposeButton(
+                      onPressed: () => _startNewChat(context, ref)),
                 ),
             ]),
           ),
@@ -190,7 +164,14 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
             onPressed: notifier.refresh, child: const Text('Повторить')),
       ));
     }
-    final chats = state.filtered;
+    final groups = List.generate(3, (_) => <V2ChatSummary>[]);
+    for (final chat in state.filtered) {
+      final unread = chat.peer == account ? 0 : chat.unread;
+      if (_filter.includes(unreadCount: unread, favorite: _preferences.favorite(chat.peer))) {
+        groups[_preferences.order(chat.peer)].add(chat);
+      }
+    }
+    final chats = [for (final group in groups) ...group];
     final indices = <String, int>{
       for (var i = 0; i < chats.length; i++) chats[i].peer: i
     };
@@ -217,14 +198,10 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
               : Icons.search_off_rounded,
           title: state.query.trim().isNotEmpty
               ? 'Ничего не найдено'
-              : state.savedOnly
-                  ? 'Пока нет личных заметок'
-                  : 'Начните разговор',
+              : _filter.emptyTitle,
           description: state.query.trim().isNotEmpty
               ? 'Попробуйте другой никнейм или фрагмент сообщения.'
-              : state.savedOnly
-                  ? 'Здесь будет ваша переписка с собой.'
-                  : 'Найдите собеседника по никнейму.',
+              : _filter.emptyDescription,
         ))
       else
         SliverList(
@@ -236,6 +213,12 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
                 chat: chat,
                 isSelf: chat.peer == account,
                 onOpen: _openChat,
+                pinned: _preferences.pinned(chat.peer),
+                favorite: _preferences.favorite(chat.peer),
+                onAction: chat.peer == account
+                    ? null
+                    : (action) => changeShadeChatPreference(
+                        context, _preferences, chat.peer, action),
               );
             },
             childCount: chats.length,
@@ -351,13 +334,15 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
                                     if (ctx.mounted) {
                                       setDialogState(() {
                                         busy = false;
-                                        error = 'Аккаунт с таким никнеймом не найден.';
+                                        error =
+                                            'Аккаунт с таким никнеймом не найден.';
                                       });
                                     }
                                     return;
                                   }
                                   if (!ctx.mounted) return;
-                                  if (account != ref.read(v2SyncProvider)?.account) {
+                                  if (account !=
+                                      ref.read(v2SyncProvider)?.account) {
                                     await ref
                                         .read(v2ChatListProvider.notifier)
                                         .addContact(account,
@@ -388,11 +373,16 @@ class _ChatTile extends StatefulWidget {
       {super.key,
       required this.chat,
       required this.isSelf,
-      required this.onOpen});
+      required this.onOpen,
+      required this.pinned,
+      required this.favorite,
+      required this.onAction});
 
   final V2ChatSummary chat;
   final bool isSelf;
   final ValueChanged<String> onOpen;
+  final bool pinned, favorite;
+  final ValueChanged<ShadeChatAction>? onAction;
 
   @override
   State<_ChatTile> createState() => _ChatTileState();
@@ -418,7 +408,9 @@ class _ChatTileState extends State<_ChatTile> {
   void didUpdateWidget(covariant _ChatTile oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_displayedValues(oldWidget.chat, oldWidget.isSelf) !=
-        _displayedValues(widget.chat, widget.isSelf)) {
+            _displayedValues(widget.chat, widget.isSelf) ||
+        oldWidget.pinned != widget.pinned ||
+        oldWidget.favorite != widget.favorite) {
       _row = _buildRow(widget.chat, widget.isSelf);
     }
   }
@@ -446,11 +438,17 @@ class _ChatTileState extends State<_ChatTile> {
           preview: preview,
           time: chat.lastAt,
           status: chat.lastMine ? chat.lastStatus : null,
-          unreadCount: chat.unread,
+          unreadCount: isSelf ? 0 : chat.unread,
           confirmed: chat.confirmed,
+          pinned: widget.pinned,
+          favorite: widget.favorite,
+          onAction: widget.onAction,
+          typingUntil: isSelf
+              ? null
+              : ref.watch(_chatTypingProvider(chat.peer)).valueOrNull,
           avatar: AvatarView(
             name: title,
-            size: 46,
+            size: 42,
             saved: isSelf,
             image: profile?.image,
             frame: profile?.frame ?? AvatarFrame.none,
@@ -459,3 +457,11 @@ class _ChatTileState extends State<_ChatTile> {
         );
       });
 }
+
+final _chatTypingProvider = StreamProvider.autoDispose.family<int, String>(
+  (ref, peer) => ref
+      .watch(v2SyncProvider)!
+      .typing
+      .where((event) => event.account == peer)
+      .map((event) => event.until),
+);

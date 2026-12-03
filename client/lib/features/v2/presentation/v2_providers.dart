@@ -26,6 +26,7 @@ import 'package:shade/core/services/device_v2/store.dart';
 import 'package:shade/core/services/device_v2/sync.dart';
 import 'package:shade/core/services/device_v2/transport.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
+import 'package:shade/core/widgets/shade_coming_soon.dart';
 import 'package:shade/features/auth/data/repositories/auth_notifier.dart'
     show cryptoServiceProvider, databaseServiceProvider;
 
@@ -255,7 +256,6 @@ class V2ChatListState {
   final List<V2ChatSummary> chats;
   final String query;
   final String selfAccount;
-  final bool savedOnly;
 
   const V2ChatListState({
     this.loading = true,
@@ -263,7 +263,6 @@ class V2ChatListState {
     this.chats = const [],
     this.query = '',
     this.selfAccount = '',
-    this.savedOnly = false,
   });
 
   V2ChatListState copyWith({
@@ -272,7 +271,6 @@ class V2ChatListState {
     List<V2ChatSummary>? chats,
     String? query,
     String? selfAccount,
-    bool? savedOnly,
     bool clearError = false,
   }) =>
       V2ChatListState(
@@ -281,15 +279,12 @@ class V2ChatListState {
         chats: chats ?? this.chats,
         query: query ?? this.query,
         selfAccount: selfAccount ?? this.selfAccount,
-        savedOnly: savedOnly ?? this.savedOnly,
       );
 
   /// Локальный поиск: по аккаунту и по «Избранному».
   List<V2ChatSummary> get filtered {
     final q = query.trim().toLowerCase();
-    final visible =
-        savedOnly ? chats.where((c) => c.peer == selfAccount) : chats;
-    return visible
+    return chats
         .where((c) =>
             c.peer.toLowerCase().contains(q) ||
             (c.lastText ?? '').toLowerCase().contains(q) ||
@@ -326,7 +321,6 @@ class V2ChatListNotifier extends StateNotifier<V2ChatListState> {
     }
   }
 
-  void filterSaved(bool value) => state = state.copyWith(savedOnly: value);
   void setQuery(String query) => state = state.copyWith(query: query);
   Future<void> refresh() async {
     await _sync.syncNow();
@@ -583,20 +577,6 @@ final v2RouterProvider = Provider<GoRouter>((ref) {
         branches: [
           StatefulShellBranch(routes: [
             GoRoute(
-                path: '/', builder: (context, state) => const V2ChatsScreen()),
-          ]),
-          StatefulShellBranch(routes: [
-            GoRoute(
-                path: '/settings',
-                builder: (context, state) => const V2SettingsScreen()),
-          ]),
-          StatefulShellBranch(routes: [
-            GoRoute(
-                path: '/profile',
-                builder: (context, state) => const V2ProfileScreen()),
-          ]),
-          StatefulShellBranch(routes: [
-            GoRoute(
                 path: '/feed',
                 builder: (context, state) => Consumer(
                       builder: (context, ref, _) {
@@ -607,12 +587,39 @@ final v2RouterProvider = Provider<GoRouter>((ref) {
                             viewer: social.repo.account,
                             request: social.feed,
                             avatar: V2Social.feedAvatar,
+                            openAuthor: (account) {
+                              if (account == social.repo.account) {
+                                context.go('/profile');
+                              } else {
+                                Navigator.of(context, rootNavigator: true).push<void>(
+                                  MaterialPageRoute(builder: (_) => PeerProfile(account)),
+                                );
+                              }
+                            },
                             bottomPadding: 92);
                       },
                     )),
           ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/search',
+                builder: (context, state) => const ShadeComingSoon.search()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/', builder: (context, state) => const V2ChatsScreen()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/events',
+                builder: (context, state) => const ShadeComingSoon.events()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/profile',
+                builder: (context, state) => const V2ProfileScreen()),
+          ]),
         ],
       ),
+      GoRoute(
+          path: '/settings',
+          pageBuilder: (context, state) => _v2Page(context, state, const V2SettingsScreen())),
       GoRoute(
           path: '/chat/:peer',
           pageBuilder: (context, state) {

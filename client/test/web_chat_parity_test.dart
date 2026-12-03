@@ -1,12 +1,15 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shade/core/widgets/shade_chat_list.dart';
 import 'package:shade/core/widgets/shade_tab_dock.dart';
-import 'package:shade/core/widgets/shade_profile_layout.dart';
 import 'package:shade/features/web/presentation/alpha_app.dart';
+import 'package:shade/features/profile/presentation/shade_social_profile.dart';
 import 'package:shade/features/web/presentation/alpha_controller.dart';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   testWidgets('mobile web uses the shared chat presentation and controls',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -20,12 +23,20 @@ void main() {
     controller.apply({
       'account': 'alice',
       'connected': true,
+      'typing': {'bob': DateTime.now().millisecondsSinceEpoch + 3000},
       'peers': [
         {'account': 'alice', 'favorites': true, 'pinned': true},
         {'account': 'bob', 'name': 'Боб', 'pinned': true},
+        {'account': 'charlie', 'name': 'Чарли', 'pinned': true},
       ],
       'messages': [
         {'from': 'bob', 'to': 'alice', 'createdAt': 1, 'text': 'Привет'},
+        {
+          'from': 'alice',
+          'to': 'charlie',
+          'createdAt': 2,
+          'text': 'Приветствие'
+        },
       ],
     });
     await tester.pumpWidget(ShadeAlphaApp(controller: controller));
@@ -34,44 +45,96 @@ void main() {
     expect(find.byType(ShadeChatsHeader), findsOneWidget);
     expect(find.byType(ShadeComposeButton), findsOneWidget);
     expect(find.byType(ShadeTabDock), findsOneWidget);
-    expect(find.byType(ShadeChatRow), findsNWidgets(2));
+    expect(find.byType(ShadeChatRow), findsNWidgets(3));
     expect(find.text('Боб'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), 'привет');
+    expect(find.text('Печатает…'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('Печатает…'), findsNothing);
+
+    await tester.enterText(find.byType(TextField), 'charlie');
     await tester.pumpAndSettle();
     expect(find.byType(ShadeChatRow), findsOneWidget);
     await tester.tap(find.byTooltip('Очистить поиск'));
     await tester.pumpAndSettle();
-    final header = find.byType(ShadeChatsHeader);
-    await tester
-        .tap(find.descendant(of: header, matching: find.text('Избранное')));
+    FocusManager.instance.primaryFocus?.unfocus();
+    Finder filter(String name) =>
+        find.byKey(ValueKey('shade-chat-filter-$name'));
+    Finder tab(String label) => find.descendant(
+        of: find.byType(ShadeTabDock), matching: find.text(label));
+    await tester.tap(filter('unread'));
     await tester.pumpAndSettle();
-    expect(find.byType(ShadeChatRow), findsOneWidget);
-    expect(find.text('Боб'), findsNothing);
+    expect(find.text('Боб'), findsOneWidget);
+    expect(find.text('Чарли'), findsNothing);
+    await tester.tap(tab('Поиск'));
+    await tester.pumpAndSettle();
+    expect(find.text('Глобальный поиск в разработке'), findsOneWidget);
+    await tester.tap(tab('События'));
+    await tester.pumpAndSettle();
+    expect(find.text('Социальные события в разработке'), findsOneWidget);
+    await tester.tap(tab('Чаты'));
+    await tester.pumpAndSettle();
+    expect(find.text('Чарли'), findsNothing);
 
-    await tester.tap(find.byTooltip('Скрыть поиск'));
+    await tester.longPress(find.text('Боб'));
     await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.text('Добавить в избранные'));
+    await tester.pumpAndSettle();
+    await tester.tap(filter('favorites'));
+    await tester.pumpAndSettle();
+    expect(find.text('Боб'), findsOneWidget);
+    expect(find.text('Избранное'), findsNothing);
+
+    await tester.longPress(find.text('Боб'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Закрепить чат'));
+    await tester.pumpAndSettle();
+    await tester.tap(filter('all'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Боб')).dy,
+        lessThan(tester.getTopLeft(find.text('Чарли')).dy));
+    expect(find.byIcon(Icons.push_pin_outlined), findsOneWidget);
+
     await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     expect(calls, contains('refresh'));
     expect(find.byType(ShadeChatsHeader), findsNothing);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('mobile web shares the profile header and actions with Android',
+  testWidgets('profile edits bio and opens media, gifts and account settings',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(375, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    final controller = AlphaController((action, _) async {
-      if (action == 'stickers.load') {
-        return {'revision': 0, 'inventory': [], 'wall': []};
-      }
-      return null;
+    final requests = <(String, Map<String, dynamic>)>[];
+    final profile = <String, dynamic>{
+      'bio': 'Привет из SHADE',
+      'banner': null,
+      'alignment': 0,
+      'revision': 1,
+      'posts': 1,
+      'followers': 2,
+      'followingCount': 11,
+    };
+    final controller = AlphaController((action, data) async {
+      requests.add((action, data));
+      return switch (action) {
+        'feed.profile' => profile,
+        'feed.profile.save' => {...profile, 'bio': data['bio'], 'revision': 2},
+        'feed.list' => data['mediaOnly'] == true
+            ? {
+                'posts': [
+                  {'id': 'video-one', 'author': 'alice', 'hasVideo': true}
+                ]
+              }
+            : {'posts': []},
+        'stickers.load' => {'revision': 0, 'inventory': [], 'wall': []},
+        _ => null,
+      };
     });
     addTearDown(controller.dispose);
     controller.apply({
       'account': 'alice',
-      'profile': {'displayName': 'Alice'},
+      'profile': {'displayName': 'Alice', 'handle': 'alice'},
       'connected': true,
     });
     await tester.pumpWidget(ShadeAlphaApp(controller: controller));
@@ -79,14 +142,191 @@ void main() {
 
     await tester.tap(find.text('Профиль'));
     await tester.pumpAndSettle();
-    expect(find.byType(ShadeProfileHeader), findsOneWidget);
-    expect(find.byType(ShadeAvatarEdit), findsOneWidget);
-    expect(find.byType(ShadeProfileAction), findsNWidgets(3));
+    expect(find.byType(ShadeSocialProfile), findsOneWidget);
+    expect(find.byTooltip('Назад'), findsNothing);
+    expect(find.text('1\u00a0публикация'), findsOneWidget);
+    expect(find.text('2\u00a0подписчика'), findsOneWidget);
+    expect(find.text('11\u00a0подписок'), findsOneWidget);
     expect(find.text('Alice'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    String? copied;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const shareChannel = MethodChannel('com.shade.app/profile_share');
+    messenger.setMockMethodCallHandler(shareChannel, (_) async => false);
+    addTearDown(() => messenger.setMockMethodCallHandler(shareChannel, null));
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData')
+        copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final shareButton = find.byTooltip('Поделиться');
+    expect(tester.getSize(shareButton), const Size(48, 48));
+    await tester.tap(shareButton);
+    await tester.pumpAndSettle();
+    expect(copied, '@alice');
 
+    expect(find.text('Привет из SHADE'), findsOneWidget);
+    await tester.tap(find.text('Редактировать профиль'));
+    await tester.pumpAndSettle();
+    expect(find.text('Изменить имя'), findsOneWidget);
+    expect(find.text('Изменить аватар'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Новое био');
+    await tester.ensureVisible(find.text('Сохранить'));
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Новое био'), findsOneWidget);
+    expect(
+        requests
+            .lastWhere((request) => request.$1 == 'feed.profile.save')
+            .$2['revision'],
+        1);
+
+    await tester.tap(find.text('Медиа'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    expect(
+        requests.any((request) =>
+            request.$1 == 'feed.list' && request.$2['mediaOnly'] == true),
+        isTrue);
+    await tester.tap(find.text('Подарки').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Коллекция'), findsOneWidget);
+    expect(find.text('Стена'), findsOneWidget);
+    expect(
+        tester
+            .getSize(find.byKey(const ValueKey('shade-collection-Стена')))
+            .height,
+        greaterThanOrEqualTo(48));
+    expect(tester.getTopLeft(find.text('Оформить')).dy,
+        lessThan(tester.getTopLeft(find.text('Стена')).dy));
+    await tester.tap(find.text('Книжка'));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<Semantics>(
+                find.byKey(const ValueKey('shade-collection-Книжка')))
+            .properties
+            .selected,
+        isTrue);
+
+    await tester.tap(find.byTooltip('Настройки'));
+    await tester.pumpAndSettle();
+    expect(find.text('ПОДКЛЮЧЁННЫЕ УСТРОЙСТВА'), findsOneWidget);
+    expect(find.text('Ключ шифрования'), findsOneWidget);
     await tester.tap(find.byTooltip('Назад'));
     await tester.pumpAndSettle();
+    expect(find.text('Alice'), findsOneWidget);
+
+    await tester.tap(find.text('Чаты'));
+    await tester.pumpAndSettle();
     expect(find.byType(ShadeChatsHeader), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'wide web preserves the chat without reading it behind another tab',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final reads = <num>[];
+    final controller = AlphaController((action, data) async {
+      if (action == 'read') reads.add(data['until'] as num);
+      return null;
+    });
+    addTearDown(controller.dispose);
+
+    final snapshot = {
+      'account': 'alice',
+      'connected': true,
+      'selected': 'bob',
+      'peers': [
+        {'account': 'bob', 'pinned': true}
+      ],
+    };
+    Map<String, Object> message(int at) => {
+          'ref': 'message-$at',
+          'from': 'bob',
+          'to': 'alice',
+          'createdAt': at,
+          'text': 'Сообщение $at',
+        };
+    controller.apply({
+      ...snapshot,
+      'messages': [message(1)]
+    });
+    await tester.pumpWidget(ShadeAlphaApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(reads, contains(1));
+
+    await tester.tap(find.text('Поиск'));
+    await tester.pumpAndSettle();
+    controller.apply({
+      ...snapshot,
+      'messages': [message(1), message(2)]
+    });
+    await tester.pumpAndSettle();
+    expect(reads, isNot(contains(2)));
+
+    await tester.tap(find.text('Чаты'));
+    await tester.pumpAndSettle();
+    expect(reads, contains(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'long profile text wraps and every dock label fits its active pill',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 780));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final name = 'Очень длинное отображаемое имя ' * 2;
+    const tag = '@long_username_with_32_characters';
+    final bio = 'Подробная биография с несколькими строками. ' * 6;
+    final tab = ValueNotifier<int>(4);
+    addTearDown(tab.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: ValueListenableBuilder<int>(
+        valueListenable: tab,
+        builder: (context, index, _) => Scaffold(
+          body: ShadeSocialProfile(
+            viewer: 'alice',
+            account: 'alice',
+            name: name,
+            tag: tag,
+            avatar: const CircleAvatar(radius: 34),
+            collection: const SizedBox.shrink(),
+            request: (action, _) async => action == 'feed.profile'
+                ? {'bio': bio, 'posts': 1, 'followers': 2, 'followingCount': 11}
+                : {'posts': []},
+          ),
+          bottomNavigationBar: ShadeTabDock(
+              selectedIndex: index, onSelected: (value) => tab.value = value),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    for (final finder in [find.text(name), find.text(tag), find.text(bio)]) {
+      expect(finder, findsOneWidget);
+      final box = tester.getRect(finder);
+      expect(box.left, greaterThanOrEqualTo(0));
+      expect(box.right, lessThanOrEqualTo(320));
+    }
+
+    for (final label in ['Профиль', 'Лента', 'Поиск', 'Чаты', 'События']) {
+      final text = find.descendant(
+          of: find.byType(ShadeTabDock), matching: find.text(label));
+      await tester.tap(text);
+      await tester.pumpAndSettle();
+      final pill =
+          tester.getRect(find.byKey(const ValueKey('shade-dock-pill')));
+      final caption = tester.getRect(text);
+      expect(pill.left, lessThanOrEqualTo(caption.left));
+      expect(pill.right, greaterThanOrEqualTo(caption.right));
+      expect(pill.bottom, greaterThanOrEqualTo(caption.bottom));
+    }
+    expect(tester.takeException(), isNull);
   });
 }

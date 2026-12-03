@@ -529,7 +529,8 @@ class AlphaTransport {
       socket.on('retracted', (_) => onWake?.call());
       socket.on('typing', (data) {
         if (data is Map &&
-            _watchedPeers.contains(data['account']) &&
+            data['account'] is String &&
+            accountPattern.hasMatch(data['account'] as String) &&
             data['until'] is int) {
           onTyping?.call(data['account'] as String, data['until'] as int);
         }

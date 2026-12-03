@@ -43,7 +43,18 @@ class ShadeWebImagePicker extends ImagePickerPlatform {
     return files.isEmpty ? null : files.first;
   }
 
-  Future<List<XFile>> _pick({required String accept, String? capture}) {
+  @override
+  Future<XFile?> getVideo({
+    required ImageSource source,
+    CameraDevice preferredCameraDevice = CameraDevice.rear,
+    Duration? maxDuration,
+  }) async {
+    final files = await _pick(accept: 'video/mp4,.mp4', maxBytes: 1100000);
+    return files.firstOrNull;
+  }
+
+  Future<List<XFile>> _pick(
+      {required String accept, String? capture, int? maxBytes}) {
     final input = web.HTMLInputElement()
       ..type = 'file'
       ..accept = accept
@@ -57,6 +68,9 @@ class ShadeWebImagePicker extends ImagePickerPlatform {
         try {
           final files = <XFile>[];
           for (final file in selected) {
+            if (maxBytes != null && file.size > maxBytes) {
+              throw const FormatException('Выберите MP4 размером до 1,1 МБ');
+            }
             files.add(await _read(file));
           }
           debugPrint('shade: web pick complete: ${files.length}');

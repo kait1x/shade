@@ -69,6 +69,7 @@ dependencies:
 
   # Image processing (strip metadata)
   image: ^4.1.3
+  video_player: ^2.14.0
 
   # Local notifications
   flutter_local_notifications: ^18.0.1
@@ -98,7 +99,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/stickers/flowers.png
-    - assets/stickers/lid-reference.png
+    - assets/stickers/shade-lid.png
     - assets/maps/world.png
   shaders:
     - shaders/holo_sticker.frag

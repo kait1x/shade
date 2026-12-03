@@ -141,4 +141,17 @@ test('web resumes realtime after proof failure, radio loss, server disconnect an
   assert.equal(watches, 6);
   assert.equal(aliceSockets().length, 1);
   assert.ok(syncs >= 3);
+
+  // Chat rows receive authorized typing without opening a presence watch.
+  client.state.contacts = { [bob.session.account]: {} };
+  client.watchPeer(bob.session.account, false);
+  assert.equal(client.watching.has(bob.session.account), false);
+  const oldExpiry = client.typingUntil[bob.session.account] || 0;
+  // The relay throttles typing for the pair, including the earlier hint.
+  await pause(2100);
+  peer.emit('typing', { peer: alice.session.account });
+  await waitFor(() => client.typingUntil[bob.session.account] > Math.max(oldExpiry, Date.now()),
+    'a known chat must receive typing without a presence subscription');
+  assert.equal(watches, 6);
+
 });

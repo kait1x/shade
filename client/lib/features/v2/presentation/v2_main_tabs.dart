@@ -11,9 +11,9 @@ class V2MainTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final index = navigation.currentIndex;
     return PopScope(
-      canPop: index == 0,
+      canPop: index == 2,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && index != 0) navigation.goBranch(0);
+        if (!didPop && index != 2) navigation.goBranch(2);
       },
       child: Scaffold(
         extendBody: true,
@@ -22,9 +22,11 @@ class V2MainTabs extends StatelessWidget {
         bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
             ? null
             : ShadeTabDock(
-                showFeed: true,
                 selectedIndex: index,
-                onSelected: navigation.goBranch),
+                onSelected: (index) {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  navigation.goBranch(index);
+                }),
       ),
     );
   }

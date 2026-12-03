@@ -1302,7 +1302,13 @@ export class AlphaClient extends EventTarget {
     for (const event of ['inbox', 'receipts', 'retracted']) this.socket.on(event, () => this.scheduleSync());
     // Typing/presence (contract C2) and profile hints (B1) are hints only.
     this.socket.on('typing', data => {
-      if (!this.watching.has(data?.account)) return;
+      if (typeof data?.account !== 'string' || !Number.isSafeInteger(data.until)) return;
+      if (!this.watching.has(data.account) && !(this.state?.contacts && contact(this.state, data.account))) return;
+      const now = Date.now();
+      if (data.until <= now || data.until > now + 10000) return;
+      for (const [peer, until] of Object.entries(this.typingUntil)) {
+        if (until <= now) delete this.typingUntil[peer];
+      }
       this.typingUntil[data.account] = data.until; this.changed();
     });
     this.socket.on('presence', data => {

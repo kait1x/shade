@@ -4,6 +4,7 @@
 /// queued/blocked/sent, отсутствие дублей после повторных sync-циклов.
 library;
 
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -320,6 +321,7 @@ class _ReadySession extends V2SessionNotifier {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   testWidgets('нижние вкладки сохраняют поиск, открывают профиль и настройки',
       (tester) async {
     final sync = FakeSync();
@@ -346,7 +348,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(V2ProfileScreen), findsOneWidget);
 
-    await tester.tap(tab('Настройки'));
+    await tester.tap(find.byTooltip('Настройки'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Устройства'));
     await tester.pumpAndSettle();
@@ -355,6 +357,14 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(tab('Поиск'));
+    await tester.pumpAndSettle();
+    expect(find.text('Глобальный поиск в разработке'), findsOneWidget);
+    await tester.tap(tab('События'));
+    await tester.pumpAndSettle();
+    expect(find.text('Социальные события в разработке'), findsOneWidget);
     await tester.tap(tab('Чаты'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(search).controller?.text ??
@@ -407,15 +417,13 @@ void main() {
     final button = find.byKey(const ValueKey('v2-compose'));
     final scroll = find.byKey(const PageStorageKey('v2-chats-scroll'));
     final dock = find.byType(ShadeTabDock);
-    expect(tester.getSize(button).width, greaterThan(48));
-    expect(tester.getBottomLeft(scroll).dy,
-        lessThan(tester.getTopLeft(button).dy));
+    expect(tester.getSize(button), const Size(48, 48));
     expect(
         tester.getBottomLeft(button).dy, lessThan(tester.getTopLeft(dock).dy));
     expect(tester.getBottomLeft(dock).dy, lessThanOrEqualTo(630));
 
     final targets = find.descendant(of: dock, matching: find.byType(InkWell));
-    expect(targets, findsNWidgets(4));
+    expect(targets, findsNWidgets(5));
     expect(find.text('Лента'), findsOneWidget);
     for (final element in targets.evaluate()) {
       final size = (element.renderObject! as RenderBox).size;
@@ -441,7 +449,7 @@ void main() {
     expect(bottomPeer.hitTestable(), findsOneWidget);
     await tester.drag(scroll, const Offset(0, 180));
     await tester.pumpAndSettle();
-    expect(tester.getSize(button).width, greaterThan(48));
+    expect(tester.getSize(button), const Size(48, 48));
     expect(tester.takeException(), isNull);
   });
 
@@ -466,11 +474,6 @@ void main() {
     ));
     await tester.pumpAndSettle();
     final search = find.byKey(const Key('v2-chat-search'));
-    await tester.tap(find.byTooltip('Скрыть поиск'));
-    await tester.pumpAndSettle();
-    expect(search, findsNothing);
-    await tester.tap(find.byTooltip('Поиск'));
-    await tester.pumpAndSettle();
     expect(search, findsOneWidget);
     await tester.enterText(search, 'фрагмент');
     view.viewInsets = const FakeViewPadding(bottom: 280);
@@ -575,7 +578,7 @@ void main() {
       final time = tester.getRect(find.text('14:42'));
       expect(name.right, lessThan(time.left));
       expect(find.text('99+'), findsOneWidget);
-      for (final label in ['Чаты', 'Настройки', 'Профиль']) {
+      for (final label in ['Лента', 'Поиск', 'Чаты', 'События', 'Профиль']) {
         final target = find.descendant(of: dock, matching: find.text(label));
         expect(tester.widget<Text>(target).maxLines, 1);
         final ink = find.ancestor(of: target, matching: find.byType(InkWell));
@@ -595,7 +598,7 @@ void main() {
       expect(selection.duration,
           reducedMotion ? Duration.zero : const Duration(milliseconds: 220));
       await tester
-          .tap(find.descendant(of: dock, matching: find.text('Настройки')));
+          .tap(find.descendant(of: dock, matching: find.text('Поиск')));
       // Sample both common animation tick intervals. These are logic/layout
       // checks, not measurements of device refresh rates.
       final tick = Duration(microseconds: scale <= 1.3 ? 16667 : 8333);
@@ -607,7 +610,7 @@ void main() {
       expect(tester.widget<ShadeTabDock>(dock).selectedIndex, 1);
       final alignment = tester
           .widget<AnimatedAlign>(mark).alignment.resolve(TextDirection.ltr);
-      expect(alignment.x, closeTo(-1 / 3, .000001));
+      expect(alignment.x, closeTo(-.5, .000001));
       expect(alignment.y, 0);
     });
   }
@@ -686,6 +689,13 @@ void main() {
     expect(find.byIcon(Icons.schedule_rounded), findsOneWidget);
     expect(find.byIcon(Icons.done_rounded), findsOneWidget);
 
+    sync._typing.add(V2TypingEvent('native_web',
+        DateTime.now().millisecondsSinceEpoch + 3000));
+    await tester.pumpAndSettle();
+    expect(find.text('Печатает…'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('Печатает…'), findsNothing);
+
     // Локальный поиск по аккаунту.
     await tester.enterText(find.byKey(const Key('v2-chat-search')), 'web');
     await tester.pumpAndSettle();
@@ -698,11 +708,16 @@ void main() {
     expect(find.text('@native_web'), findsOneWidget);
     expect(find.text('@queued_peer'), findsNothing);
     await tester.enterText(find.byKey(const Key('v2-chat-search')), '');
-    await tester.tap(find.byKey(const ValueKey('v2-saved-filter')));
+    final peer = find.byKey(const ValueKey('native_web'));
+    await tester.longPress(peer);
     await tester.pumpAndSettle();
-    expect(find.text('@native_web'), findsNothing);
-    expect(find.descendant(of: find.byKey(const ValueKey('native_android')), matching: find.text('Избранное')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('v2-all-filter')));
+    await tester.tap(find.text('Добавить в избранные'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('shade-chat-filter-favorites')));
+    await tester.pumpAndSettle();
+    expect(find.text('@native_web'), findsOneWidget);
+    expect(find.text('Избранное'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('shade-chat-filter-all')));
     // «Избранное» ищется по названию.
     await tester.enterText(find.byKey(const Key('v2-chat-search')), 'избран');
     await tester.pumpAndSettle();
@@ -1073,7 +1088,7 @@ void main() {
     expect(find.text('Сообщение отозвано'), findsOneWidget);
   });
 
-  testWidgets('профиль: быстрые действия, копирование кода и сведения об устройствах',
+  testWidgets('настройки: копирование кода и сведения об устройствах',
       (tester) async {
     final sync = FakeSync()
       ..profileView = V2ProfileView(
@@ -1088,37 +1103,10 @@ void main() {
     tester.view.physicalSize = const Size(393, 850);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
-    final capturePath = Platform.environment['SHADE_PROFILE_CAPTURE'];
-    if (capturePath != null) {
-      await tester.runAsync(() async {
-        await (FontLoader('Roboto')
-              ..addFont(rootBundle.load('fonts/Roboto/Roboto-Regular.ttf'))
-              ..addFont(rootBundle.load('fonts/Roboto/Roboto-Bold.ttf')))
-            .load();
-        await (FontLoader('MaterialIcons')
-              ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')))
-            .load();
-      });
-    }
-    const captureKey = Key('profile-preview');
-    await tester.pumpWidget(_wrap(sync, const RepaintBoundary(key: captureKey, child: V2ProfileScreen())));
+    await tester.pumpWidget(_wrap(sync, Scaffold(
+      body: ListView(children: [V2AccountDetails(profile: sync.profileView!)]),
+    )));
     await tester.pumpAndSettle();
-
-    if (capturePath != null) {
-      final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(captureKey));
-      await tester.runAsync(() async {
-        final image = await boundary.toImage(pixelRatio: 2);
-        try {
-          final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-          await File(capturePath).writeAsBytes(png.buffer.asUint8List());
-        } finally {
-          image.dispose();
-        }
-      });
-    }
-
-    expect(find.text('Native_android'), findsOneWidget);
-    expect(find.text('@native_android'), findsNWidgets(2));
     expect(find.text('Код безопасности'), findsOneWidget);
     expect(find.text('cd' * 32), findsNothing);
 
@@ -1130,10 +1118,7 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
 
-    await tester.tap(find.text('Скопировать'));
-    await tester.pumpAndSettle();
-    expect(copied, '@native_android');
-    await tester.tap(find.text('Мой ключ'));
+    await tester.tap(find.text('Код безопасности'));
     await tester.pumpAndSettle();
     expect(find.text('cd' * 32), findsOneWidget);
     await tester.tap(find.text('Скопировать код'));
@@ -1144,7 +1129,7 @@ void main() {
     expect(find.text('ab' * 32), findsOneWidget);
     Navigator.of(tester.element(find.text('Скопировать код'))).pop();
     await tester.pumpAndSettle();
-    final messengerState = ScaffoldMessenger.of(tester.element(find.byType(V2ProfileScreen)));
+    final messengerState = ScaffoldMessenger.of(tester.element(find.byType(V2AccountDetails)));
     messengerState.clearSnackBars();
     messengerState.removeCurrentSnackBar();
     await tester.pumpAndSettle();

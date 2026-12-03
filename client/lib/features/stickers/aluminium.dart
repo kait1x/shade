@@ -14,7 +14,7 @@ class AluminiumLid extends CustomPainter {
     if (reference != null) {
       c.save();
       c.clipRRect(r);
-      c.drawImageRect(reference!, const Rect.fromLTRB(28, 184, 1118, 944),
+      c.drawImageRect(reference!, const Rect.fromLTRB(89, 97, 1358, 987),
           Offset.zero & s, Paint()..filterQuality = FilterQuality.medium);
       c.restore();
       return;
@@ -25,10 +25,10 @@ class AluminiumLid extends CustomPainter {
         Paint()
           ..shader = ui.Gradient.linear(
               Offset.zero, Offset(s.width * .28, s.height), const [
-            Color(0xffededf0),
-            Color(0xffc8c9ce),
-            Color(0xffb0b2b8),
-            Color(0xff8f9198)
+            Color(0xff424246),
+            Color(0xff343437),
+            Color(0xff242426),
+            Color(0xff171719)
           ], [
             0,
             .32,
@@ -60,7 +60,7 @@ class AluminiumLid extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.3
           ..shader = ui.Gradient.linear(Offset.zero, Offset(0, s.height),
-              const [Colors.white, Color(0xffa5a7ac)]));
+              const [Color(0xff68686b), Color(0xff29292d)]));
     c.drawRRect(
         r.deflate(2),
         Paint()
@@ -75,7 +75,7 @@ class AluminiumLid extends CustomPainter {
 
 final lidImage = _loadLid();
 Future<ui.Image> _loadLid() async {
-  final bytes = await rootBundle.load('assets/stickers/lid-reference.png');
+  final bytes = await rootBundle.load('assets/stickers/shade-lid.png');
   final codec = await ui.instantiateImageCodec(bytes.buffer.asUint8List());
   final frame = await codec.getNextFrame();
   codec.dispose();

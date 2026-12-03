@@ -8,9 +8,11 @@ import 'package:shade/features/chats/presentation/widgets/conversation_title.dar
 import 'package:flutter/material.dart';
 import '../../feed/shade_feed.dart';
 import 'package:flutter/services.dart';
+import 'package:shade/core/data/shade_chat_preferences.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 import 'package:shade/core/widgets/avatar_view.dart';
 import 'package:shade/core/widgets/shade_chat_list.dart';
+import 'package:shade/core/widgets/shade_coming_soon.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
 import 'package:shade/core/widgets/shade_profile_layout.dart';
 import 'package:shade/core/widgets/shade_states.dart';
@@ -19,6 +21,7 @@ import 'package:shade/features/chats/presentation/widgets/message_bubble.dart';
 import 'package:shade/features/chats/presentation/widgets/message_input.dart';
 import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 import 'package:shade/features/stickers/collection.dart';
+import 'package:shade/features/profile/presentation/shade_social_profile.dart';
 import 'alpha_avatar_editor.dart';
 import 'alpha_controller.dart';
 import 'alpha_sticker_backend.dart';
@@ -250,175 +253,178 @@ class ShadeAlphaApp extends StatelessWidget {
               // Режим восстановления: отдельный экран до появления device-сессии.
               builder: (_, __) => controller.recovery != null
                   ? RecoveryScreen(controller: controller)
-                  : _Shell(controller: controller)),
+                  : _Shell(
+                      key: ValueKey(controller.account),
+                      controller: controller)),
         );
       });
 }
 
 class _Shell extends StatefulWidget {
-  const _Shell({required this.controller});
+  const _Shell({super.key, required this.controller});
   final AlphaController controller;
   @override
   State<_Shell> createState() => _ShellState();
 }
 
 class _ShellState extends State<_Shell> {
-  bool profile = false;
-  bool feed = false;
-  bool settings = false;
-  bool peerProfile = false;
-  // Экран «Новый разговор» живёт в той же оболочке, что и профили.
-  bool newChat = false;
-  void openNewChat() => setState(() {
-        feed = false;
-        profile = false;
-        settings = false;
-        peerProfile = false;
-        newChat = true;
-      });
+  static const _chats = 2;
+  final _visited = {_chats};
+  int _tab = _chats;
+  bool _settings = false;
+  bool _peerProfile = false;
+  String? _feedPeer;
+  bool _newChat = false;
+
+  void _selectTab(int tab) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _visited.add(tab);
+      _tab = tab;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
+    final peer = c.selected;
     return LayoutBuilder(builder: (context, bounds) {
       final wide = bounds.maxWidth >= 900;
-      final showDock = !wide &&
-          !newChat &&
-          !peerProfile &&
-          (feed || c.selected == null) &&
+      final overlay = _newChat || _settings || _feedPeer != null || (_peerProfile && peer != null);
+      final showDock = !overlay &&
+          (wide || _tab != _chats || peer == null) &&
           MediaQuery.viewInsetsOf(context).bottom == 0;
-      void selectTab(int index) => setState(() {
-            settings = index == 1;
-            profile = index == 2;
-            feed = index == 3;
+      void back() {
+        if (overlay) {
+          setState(() {
+            _newChat = _settings = _peerProfile = false;
+            _feedPeer = null;
           });
-      final right = feed
-          ? ShadeFeed(
-              key: ValueKey(c.account),
-              viewer: c.account,
-              request: c.dispatch,
-              avatar: _feedAvatar(c),
-              bottomPadding: wide ? 24 : 92)
-          : settings
-              ? _Profile(
-                  controller: c, settingsOnly: true, close: () => selectTab(0))
-              : newChat
-                  ? _NewChat(
+        } else if (_tab != _chats) {
+          _selectTab(_chats);
+        } else if (peer != null) {
+          c.act('back', {'account': peer});
+        }
+      }
+
+      Widget page(int tab) => switch (tab) {
+            0 => ShadeFeed(
+                key: ValueKey(c.account),
+                viewer: c.account,
+                request: c.dispatch,
+                avatar: _feedAvatar(c),
+                openAuthor: (author) {
+                  if (author == c.account) {
+                    _selectTab(4);
+                  } else {
+                    setState(() => _feedPeer = author);
+                  }
+                },
+                bottomPadding: 92,
+              ),
+            1 => const ShadeComingSoon.search(),
+            _chats => LayoutBuilder(builder: (context, pane) {
+            final split = wide ? (bounds.maxWidth < 1200 ? 340.0 : 380.0) : 0.0;
+            return Stack(fit: StackFit.expand, children: [
+              PositionedDirectional(
+                start: 0,
+                top: 0,
+                bottom: 0,
+                width: wide ? split : pane.maxWidth,
+                child: Offstage(
+                  offstage: !wide && peer != null,
+                  child: ExcludeFocus(
+                    excluding: !wide && peer != null,
+                    child: _Chats(
                       controller: c,
-                      close: () => setState(() => newChat = false))
-                  : profile
-                      ? _Profile(
-                          controller: c,
-                          showSettings: wide,
-                          close: () => setState(() => profile = false))
-                      : peerProfile && c.selected != null
-                          ? _PeerProfile(
-                              controller: c,
-                              peer: c.selected!,
-                              openChat: () =>
-                                  setState(() => peerProfile = false))
-                          : _Conversation(
-                              key: ValueKey(c.selected),
-                              controller: c,
-                              back: () =>
-                                  c.act('back', {'account': c.selected}),
-                              openPeer: () =>
-                                  setState(() => peerProfile = true));
+                      newChat: () => setState(() => _newChat = true),
+                    ),
+                  ),
+                ),
+              ),
+              if (wide)
+                PositionedDirectional(
+                  top: 0,
+                  bottom: 0,
+                  start: split,
+                  child: const VerticalDivider(width: 1),
+                ),
+              if (wide || peer != null)
+                PositionedDirectional(
+                  start: wide ? split + 1 : 0,
+                  end: 0,
+                  top: 0,
+                  bottom: 0,
+                  child: _Conversation(
+                    key: ValueKey(peer),
+                    visible: _tab == _chats && !overlay,
+                    controller: c,
+                    back: back,
+                    openPeer: () => setState(() => _peerProfile = true),
+                  ),
+                ),
+            ]);
+          }),
+        3 => const ShadeComingSoon.events(),
+            _ => _Profile(
+                controller: c,
+                openSettings: () => setState(() => _settings = true),
+                close: back,
+              ),
+          };
+
       return PopScope(
-          canPop: c.selected == null &&
-              !profile &&
-              !feed &&
-              !settings &&
-              !peerProfile &&
-              !newChat,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) {
-              if (newChat) {
-                setState(() => newChat = false);
-              } else if (peerProfile) {
-                setState(() => peerProfile = false);
-              } else if (profile || settings || feed) {
-                selectTab(0);
-              } else {
-                c.act('back', {'account': c.selected});
-              }
-            }
-          },
-          child: Scaffold(
-              extendBody: showDock,
-              bottomNavigationBar: showDock
-                  ? ShadeTabDock(
-                      showFeed: true,
-                      selectedIndex: feed
-                          ? 3
-                          : settings
-                              ? 1
-                              : profile
-                                  ? 2
-                                  : 0,
-                      onSelected: selectTab)
-                  : null,
-              body: SafeArea(
-                  bottom: false,
-                  child: Center(
-                      child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1600),
-                          child: wide
-                              ? Row(children: [
-                                  SizedBox(
-                                      width: bounds.maxWidth < 1200 ? 340 : 380,
-                                      child: _Chats(
-                                          controller: c,
-                                          newChat: openNewChat,
-                                          openChat: () => setState(() {
-                                                feed = false;
-                                                profile = false;
-                                                settings = false;
-                                                peerProfile = false;
-                                                newChat = false;
-                                              }),
-                                          openFeed: () => selectTab(3),
-                                          profile: () => setState(() {
-                                                settings = false;
-                                                feed = false;
-                                                profile = !profile;
-                                              }))),
-                                  const VerticalDivider(width: 1),
-                                  Expanded(child: right),
-                                ])
-                              : AnimatedSwitcher(
-                                  duration: ShadeMotion.duration(context),
-                                  child: newChat ||
-                                          feed ||
-                                          profile ||
-                                          settings ||
-                                          peerProfile && c.selected != null ||
-                                          c.selected != null
-                                      ? right
-                                      : _Chats(
-                                          controller: c,
-                                          newChat: openNewChat,
-                                          openChat: () => setState(() {
-                                                feed = false;
-                                                profile = false;
-                                                settings = false;
-                                                peerProfile = false;
-                                                newChat = false;
-                                              }),
-                                          profile: null)))))));
+        canPop: !overlay && _tab == _chats && peer == null,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) back();
+        },
+        child: Scaffold(
+          extendBody: showDock,
+          bottomNavigationBar: showDock
+              ? ShadeTabDock(selectedIndex: _tab, onSelected: _selectTab)
+              : null,
+          body: SafeArea(
+            bottom: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1600),
+                child: Stack(fit: StackFit.expand, children: [
+                  for (final tab in _visited)
+                    Offstage(
+                      key: ValueKey(tab),
+                      offstage: _tab != tab || overlay,
+                      child: TickerMode(
+                        enabled: _tab == tab && !overlay,
+                        child: ExcludeFocus(
+                          excluding: _tab != tab || overlay,
+                          child: page(tab),
+                        ),
+                      ),
+                    ),
+                  if (_settings)
+                    _Profile(controller: c, settingsOnly: true, close: back)
+                  else if (_newChat)
+                    _NewChat(controller: c, close: back)
+                  else if (_feedPeer case final author?)
+                    _PeerProfile(key: ValueKey(author), controller: c, peer: author, openChat: back)
+                  else if (_peerProfile && peer != null)
+                    _PeerProfile(controller: c, peer: peer, openChat: back),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
     });
   }
 }
 
 class _Chats extends StatefulWidget {
-  const _Chats(
-      {required this.controller,
-      required this.profile,
-      this.openFeed,
-      required this.newChat,
-      required this.openChat});
+  const _Chats({required this.controller, required this.newChat});
+
   final AlphaController controller;
-  final VoidCallback? profile, openFeed;
-  final VoidCallback newChat, openChat;
+  final VoidCallback newChat;
+
   @override
   State<_Chats> createState() => _ChatsState();
 }
@@ -426,27 +432,23 @@ class _Chats extends StatefulWidget {
 class _ChatsState extends State<_Chats> {
   final search = TextEditingController();
   final focus = FocusNode();
-  final compactCompose = ValueNotifier(false);
-  bool savedOnly = false;
-  bool searchVisible = true;
+  late final _preferences = ShadeChatPreferences(widget.controller.account);
+  ShadeChatFilter filter = ShadeChatFilter.all;
+
+  @override
+  void initState() {
+    super.initState();
+    _preferences.addListener(_refresh);
+  }
+
+  void _refresh() => setState(() {});
 
   @override
   void dispose() {
     search.dispose();
     focus.dispose();
-    compactCompose.dispose();
+    _preferences.dispose();
     super.dispose();
-  }
-
-  void toggleSearch() {
-    ShadeMotion.selection(context);
-    setState(() => searchVisible = !searchVisible);
-    if (searchVisible) {
-      focus.requestFocus();
-    } else {
-      focus.unfocus();
-      search.clear();
-    }
   }
 
   void compose() {
@@ -460,6 +462,7 @@ class _ChatsState extends State<_Chats> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final query = search.text.trim().toLowerCase();
+    final typing = c.typing;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final peers = c.peers.where((p) {
@@ -468,13 +471,20 @@ class _ChatsState extends State<_Chats> {
       final hasChat =
           items.isNotEmpty || p['pinned'] == true || p['unverified'] == true;
       return hasChat &&
-          (!savedOnly || p['favorites'] == true) &&
-          (account.contains(query) ||
+          filter.includes(
+              unreadCount: account == c.account ? 0 : c.unread(account),
+              favorite: _preferences.favorite(account)) &&
+          ((account == c.account && 'избранное'.contains(query)) ||
+              account.contains(query) ||
               (items.lastOrNull?['text'] as String? ?? '')
                   .toLowerCase()
                   .contains(query));
     }).toList()
       ..sort((a, b) {
+        final order = _preferences
+            .order(a['account'] as String)
+            .compareTo(_preferences.order(b['account'] as String));
+        if (order != 0) return order;
         final at = c
                 .conversation(a['account'] as String)
                 .lastOrNull?['createdAt'] as num? ??
@@ -491,145 +501,112 @@ class _ChatsState extends State<_Chats> {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
-        child: Column(children: [
-          Expanded(
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (event) {
-                final compact = shadeComposeCompact(event);
-                if (compact != null) compactCompose.value = compact;
-                return false;
-              },
-              child: CustomScrollView(
-                key: const PageStorageKey('web-chats-scroll'),
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                slivers: [
-                  ShadeChatsAppBar(
-                    searchVisible: searchVisible,
-                    onToggleSearch: toggleSearch,
-                    actions: [
-                      if (widget.openFeed != null)
-                        IconButton(
-                            tooltip: 'Лента',
-                            onPressed: widget.openFeed,
-                            icon: const Icon(Icons.dynamic_feed_outlined)),
-                      if (widget.profile != null)
-                        IconButton(
-                          tooltip: 'Профиль',
-                          onPressed: widget.profile,
-                          icon: AccountAvatar(
-                              controller: c, account: c.account, size: 32),
-                        ),
-                    ],
-                  ),
-                  SliverToBoxAdapter(
-                    child: ShadeChatsHeader(
-                      searchVisible: searchVisible,
-                      controller: search,
-                      focusNode: focus,
-                      onQueryChanged: (_) => setState(() {}),
-                      savedOnly: savedOnly,
-                      onFilterChanged: (saved) =>
-                          setState(() => savedOnly = saved),
-                    ),
-                  ),
-                  if (!c.connected && c.connection.trim().isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: () => c.act('sync'),
-                            icon:
-                                const Icon(Icons.cloud_off_outlined, size: 18),
-                            label: Text(c.connection),
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (peers.isEmpty)
-                    SliverToBoxAdapter(
-                      child: ShadeEmptyState(
-                        icon: query.isEmpty
-                            ? Icons.chat_bubble_outline_rounded
-                            : Icons.search_off_rounded,
-                        title: query.isNotEmpty
-                            ? 'Ничего не найдено'
-                            : savedOnly
-                                ? 'Пока нет личных заметок'
-                                : 'Начните разговор',
-                        description: query.isNotEmpty
-                            ? 'Попробуйте другой никнейм или фрагмент сообщения.'
-                            : savedOnly
-                                ? 'Здесь будет ваша переписка с собой.'
-                                : 'Найдите собеседника по никнейму.',
-                      ),
-                    )
-                  else
-                    SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, i) {
-                          final info = peers[i];
-                          final peer = info['account'] as String;
-                          final latest = c.conversation(peer).lastOrNull;
-                          final mine = latest?['from'] == c.account;
-                          final isSelf = peer == c.account;
-                          final text = latest?['text'] as String? ??
-                              (_isVoiceMedia(latest?['media'])
-                                  ? '🎙 Голосовое'
-                                  : latest?['media'] != null
-                                      ? '📷 Фото'
-                                      : null);
-                          return ShadeChatRow(
-                            key: ValueKey(peer),
-                            title: isSelf ? 'Избранное' : c.peerName(peer),
-                            preview: text == null
-                                ? (isSelf
-                                    ? 'Ваши личные заметки'
-                                    : 'Нет сообщений')
-                                : (mine && !isSelf ? 'Вы: $text' : text),
-                            time: (latest?['createdAt'] as num?)?.toInt(),
-                            status: mine && latest != null
-                                ? AlphaController.status(latest)
-                                : null,
-                            unreadCount: c.unread(peer),
-                            confirmed: info['unverified'] != true,
-                            selected: c.selected == peer,
-                            avatar: AccountAvatar(
-                                controller: c,
-                                account: peer,
-                                size: 46,
-                                favorites: isSelf),
-                            onOpen: () {
-                              focus.unfocus();
-                              ShadeMotion.selection(context);
-                              widget.openChat();
-                              c.act('select', {'account': peer});
-                            },
-                          );
-                        },
-                        childCount: peers.length,
-                        findChildIndexCallback: (key) =>
-                            indices[(key as ValueKey<String>).value],
-                      ),
-                    ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 8)),
-                ],
-              ),
-            ),
-          ),
-          if (!keyboardOpen)
-            Padding(
-              padding: EdgeInsets.fromLTRB(16, 6, 16, bottomInset + 6),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: compactCompose,
-                  builder: (context, compact, _) =>
-                      ShadeComposeButton(compact: compact, onPressed: compose),
+        child: Stack(fit: StackFit.expand, children: [
+          CustomScrollView(
+            key: const PageStorageKey('web-chats-scroll'),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            slivers: [
+              const ShadeChatsAppBar(),
+              SliverToBoxAdapter(
+                child: ShadeChatsHeader(
+                  controller: search,
+                  focusNode: focus,
+                  onQueryChanged: (_) => setState(() {}),
+                  filter: filter,
+                  onFilterChanged: (value) => setState(() => filter = value),
                 ),
               ),
+              if (!c.connected && c.connection.trim().isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => c.act('sync'),
+                        icon: const Icon(Icons.cloud_off_outlined, size: 18),
+                        label: Text(c.connection),
+                      ),
+                    ),
+                  ),
+                ),
+              if (peers.isEmpty)
+                SliverToBoxAdapter(
+                  child: ShadeEmptyState(
+                    icon: query.isEmpty
+                        ? Icons.chat_bubble_outline_rounded
+                        : Icons.search_off_rounded,
+                    title: query.isNotEmpty
+                        ? 'Ничего не найдено'
+                        : filter.emptyTitle,
+                    description: query.isNotEmpty
+                        ? 'Попробуйте другой никнейм или фрагмент сообщения.'
+                        : filter.emptyDescription,
+                  ),
+                )
+              else
+                SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, i) {
+                      final info = peers[i];
+                      final peer = info['account'] as String;
+                      final latest = c.conversation(peer).lastOrNull;
+                      final mine = latest?['from'] == c.account;
+                      final isSelf = peer == c.account;
+                      final text = latest?['text'] as String? ??
+                          (_isVoiceMedia(latest?['media'])
+                              ? '🎙 Голосовое'
+                              : latest?['media'] != null
+                                  ? '📷 Фото'
+                                  : null);
+                      return ShadeChatRow(
+                        key: ValueKey(peer),
+                        title: isSelf ? 'Избранное' : c.peerName(peer),
+                        preview: text == null
+                            ? (isSelf ? 'Ваши личные заметки' : 'Нет сообщений')
+                            : (mine && !isSelf ? 'Вы: $text' : text),
+                        time: (latest?['createdAt'] as num?)?.toInt(),
+                        status: mine && latest != null
+                            ? AlphaController.status(latest)
+                            : null,
+                        unreadCount: isSelf ? 0 : c.unread(peer),
+                        confirmed: info['unverified'] != true,
+                        selected: c.selected == peer,
+                        pinned: _preferences.pinned(peer),
+                        favorite: _preferences.favorite(peer),
+                        typingUntil:
+                            isSelf ? null : (typing[peer] as num?)?.toInt(),
+                        onAction: isSelf
+                            ? null
+                            : (action) => changeShadeChatPreference(
+                                context, _preferences, peer, action),
+                        avatar: AccountAvatar(
+                            controller: c,
+                            account: peer,
+                            size: 42,
+                            favorites: isSelf),
+                        onOpen: () {
+                          focus.unfocus();
+                          ShadeMotion.selection(context);
+                          c.act('select', {'account': peer});
+                        },
+                      );
+                    },
+                    childCount: peers.length,
+                    findChildIndexCallback: (key) =>
+                        indices[(key as ValueKey<String>).value],
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: SizedBox(height: keyboardOpen ? 8 : bottomInset + 66),
+              ),
+            ],
+          ),
+          if (!keyboardOpen)
+            PositionedDirectional(
+              end: 16,
+              bottom: bottomInset + 10,
+              child: ShadeComposeButton(onPressed: compose),
             ),
         ]),
       ),
@@ -661,9 +638,11 @@ class _Conversation extends StatefulWidget {
   const _Conversation(
       {super.key,
       required this.controller,
+      required this.visible,
       required this.back,
       required this.openPeer});
   final AlphaController controller;
+  final bool visible;
   final VoidCallback back;
   final VoidCallback openPeer;
   @override
@@ -677,6 +656,7 @@ class _ConversationState extends State<_Conversation>
   List<Map<String, dynamic>>? lastItems;
   Timer? positionTimer;
   bool restored = false, atBottom = true;
+  bool _wasVisible = false;
   int unseen = 0;
   Map<String, dynamic>? replyTo;
   late final String? activeAccount;
@@ -719,7 +699,8 @@ class _ConversationState extends State<_Conversation>
     positionTimer?.cancel();
     positionTimer = Timer(const Duration(milliseconds: 180), () {
       _savePosition();
-      if (mounted && atBottom && activeAccount == widget.controller.selected) {
+      if (mounted && widget.visible && atBottom &&
+          activeAccount == widget.controller.selected) {
         final items = widget.controller.conversation(activeAccount!);
         if (items.isNotEmpty) {
           widget.controller.act('read',
@@ -933,7 +914,9 @@ class _ConversationState extends State<_Conversation>
             .length;
       }
     }
-    if (changed || !restored) {
+    final becameVisible = widget.visible && !_wasVisible;
+    _wasVisible = widget.visible;
+    if (changed || !restored || becameVisible) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !scroll.hasClients || !identical(lastItems, items))
           return;
@@ -948,7 +931,7 @@ class _ConversationState extends State<_Conversation>
               duration: ShadeMotion.duration(context, 180),
               curve: Curves.easeOut);
         }
-        if (atBottom && items.isNotEmpty) {
+        if (widget.visible && atBottom && items.isNotEmpty) {
           c.act('read', {'account': peer, 'until': items.last['createdAt']});
         }
       });
@@ -1493,10 +1476,10 @@ class _Profile extends StatelessWidget {
   const _Profile({
     required this.controller,
     required this.close,
-    this.showSettings = true,
+    this.openSettings,
     this.settingsOnly = false,
   });
-  final bool showSettings;
+  final VoidCallback? openSettings;
   final bool settingsOnly;
   final AlphaController controller;
   final VoidCallback close;
@@ -1673,46 +1656,42 @@ class _Profile extends StatelessWidget {
         ? controller.profile['handle'] as String?
         : controller.account;
     final publicTag = handle == null ? 'Публичный ник не назначен' : '@$handle';
-    final aliases = (controller.profile['aliases'] as List?)?.cast<String>() ?? const <String>[];
+    final aliases = (controller.profile['aliases'] as List?)?.cast<String>() ??
+        const <String>[];
     final name = handle ?? controller.account;
     final visibleName = displayName.isNotEmpty
         ? displayName
         : name.isEmpty
             ? 'Shade'
             : name[0].toUpperCase() + name.substring(1);
-    final back = IconButton(
-      tooltip: 'Назад',
-      onPressed: close,
-      icon: const Icon(Icons.chevron_left_rounded),
-    );
+    if (!settingsOnly && controller.account.isNotEmpty) {
+      return ShadeSocialProfile(
+        key: ValueKey(controller.account),
+        viewer: controller.account,
+        account: controller.account,
+        name: visibleName,
+        tag: publicTag,
+        aliases: aliases,
+        avatar: AccountAvatar(controller: controller, account: controller.account, size: 68),
+        settings: openSettings,
+        editName: _editName,
+        editAvatar: _editAvatar,
+        request: controller.dispatch,
+        bottomPadding: 92,
+        collection: StickerCollection(username: controller.account, owner: true,
+            backend: AlphaStickerBackend(controller)),
+      );
+    }
+    if (!settingsOnly) return const SizedBox.shrink();
     return CustomScrollView(
       slivers: [
-        if (settingsOnly)
-          SliverAppBar(
-            pinned: true,
-            primary: false,
-            leading: back,
-            title: const Text('Настройки'),
-          )
-        else
-          ShadeProfileHeader(
-            visibleName: visibleName,
-            handle: '@$name',
-            leading: back,
-            smallAvatar: AccountAvatar(
-              controller: controller,
-              account: name,
-              size: 34,
-            ),
-            largeAvatar: ShadeAvatarEdit(
-              avatar: AccountAvatar(
-                controller: controller,
-                account: name,
-                size: 108,
-              ),
-              onTap: () => _editAvatar(context),
-            ),
-          ),
+        SliverAppBar(
+          pinned: true,
+          primary: false,
+          leading: IconButton(tooltip: 'Назад', onPressed: close,
+              icon: const Icon(Icons.chevron_left_rounded)),
+          title: const Text('Настройки'),
+        ),
         SliverToBoxAdapter(
           child: Center(
             child: ConstrainedBox(
@@ -1720,74 +1699,19 @@ class _Profile extends StatelessWidget {
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   20,
-                  settingsOnly ? 8 : 4,
+                  8,
                   20,
                   32 + MediaQuery.paddingOf(context).bottom,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (settingsOnly) const Card(child: ShadeAppearanceTile()),
-                    if (!settingsOnly) ...[
-                      ListTile(
-                        leading: const Icon(Icons.dynamic_feed_outlined),
-                        title: const Text('Мои публикации'),
-                        onTap: () => ShadeFeed.profile(
-                            context, name, name, controller.dispatch,
-                            avatar: _feedAvatar(controller)),
-                      ),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ShadeProfileAction(
-                              Icons.edit_outlined,
-                              'Имя',
-                              () => _editName(context),
-                              primary: true,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: ShadeProfileAction(
-                              Icons.copy_outlined,
-                              'Скопировать',
-                              () async {
-                                await Clipboard.setData(
-                                  ClipboardData(text: publicTag),
-                                );
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Имя пользователя скопировано',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: ShadeProfileAction(
-                              Icons.qr_code_2_rounded,
-                              'Мой ключ',
-                              () => controller.act('identity'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 22),
+                    const Card(child: ShadeAppearanceTile()),
+                    const SizedBox(height: 18),
                       const ShadeProfileSection('Информация'),
                       const SizedBox(height: 8),
                       ShadeProfileCard(
                         children: [
-                          ListTile(
-                            leading: const Icon(Icons.add_a_photo_outlined),
-                            title: const Text('Изменить аватар'),
-                            trailing: const Icon(Icons.chevron_right_rounded),
-                            onTap: () => _editAvatar(context),
-                          ),
                           ListTile(
                             leading: const Icon(Icons.alternate_email_rounded),
                             title: Text(publicTag),
@@ -1795,6 +1719,12 @@ class _Profile extends StatelessWidget {
                                 ? const Text('Имя пользователя')
                                 : SelectableText(
                                     'Также ${aliases.map((name) => '@$name').join(', ')}'),
+                            onTap: handle == null ? null : () async {
+                              await Clipboard.setData(ClipboardData(text: publicTag));
+                              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Имя пользователя скопировано')),
+                              );
+                            },
                           ),
                           if (controller.email != null) ...[
                             ListTile(
@@ -1941,23 +1871,6 @@ class _Profile extends StatelessWidget {
                         ),
                       const SizedBox(height: 24),
                       Text(
-                        'ПОДАРКИ · ВИНИЛОВАЯ СТЕНА',
-                        style: TextStyle(
-                          fontSize: 11,
-                          letterSpacing: 1.5,
-                          color: context.shadeColor(ShadeColors.textMuted),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      StickerCollection(
-                        username: controller.account,
-                        owner: true,
-                        backend: AlphaStickerBackend(controller),
-                      ),
-                      const SizedBox(height: 24),
-                    ],
-                    if (showSettings) ...[
-                      Text(
                         'ПОДКЛЮЧЁННЫЕ УСТРОЙСТВА',
                         style: TextStyle(
                           fontSize: 11,
@@ -2094,7 +2007,6 @@ class _Profile extends StatelessWidget {
                           color: context.shadeColor(ShadeColors.textMuted),
                         ),
                       ),
-                    ],
                   ],
                 ),
               ),
@@ -2108,7 +2020,7 @@ class _Profile extends StatelessWidget {
 
 class _PeerProfile extends StatelessWidget {
   const _PeerProfile(
-      {required this.controller, required this.peer, required this.openChat});
+      {super.key, required this.controller, required this.peer, required this.openChat});
   final AlphaController controller;
   final String peer;
   final VoidCallback openChat;
@@ -2165,65 +2077,19 @@ class _PeerProfile extends StatelessWidget {
         : lastSeen > 0
             ? _lastSeenLine(lastSeen)
             : null;
-    return Column(children: [
-      Row(children: [
-        IconButton(
-            tooltip: 'Назад к переписке',
-            onPressed: openChat,
-            icon: const Icon(Icons.chevron_left_rounded)),
-        const Flexible(
-            child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text('Профиль собеседника',
-                    style:
-                        TextStyle(fontSize: 18, fontWeight: FontWeight.w700)))),
-      ]),
-      Expanded(
-          child: Center(
-              child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: ListView(padding: const EdgeInsets.all(24), children: [
-                    Center(
-                        child: AccountAvatar(
-                            controller: c, account: peer, size: 100)),
-                    const SizedBox(height: 20),
-                    Text(c.peerName(peer),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            fontSize: 28, fontWeight: FontWeight.w700)),
-                    if (c.peerAliases(peer).isNotEmpty)
-                      Center(child: SelectableText(
-                          'Также ${c.peerAliases(peer).map((name) => '@$name').join(', ')}')),
-                    const SizedBox(height: 6),
-                    OutlinedButton.icon(
-                      onPressed: () => ShadeFeed.profile(
-                          context, c.account, peer, c.dispatch,
-                          avatar: _feedAvatar(c)),
-                      icon: const Icon(Icons.dynamic_feed_outlined),
-                      label: const Text('Публикации'),
-                    ),
-                    Text('@$peer',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            color: context.shadeColor(ShadeColors.textMuted))),
-                    if (statusLine != null) ...[
-                      const SizedBox(height: 4),
-                      Text(statusLine,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                              fontSize: 13,
-                              color:
-                                  context.shadeColor(ShadeColors.textMuted))),
-                    ],
-                    const SizedBox(height: 32),
-                    Text('ПЕРЕПИСКА И БЕЗОПАСНОСТЬ',
-                        style: TextStyle(
-                            fontSize: 11,
-                            letterSpacing: 1.5,
-                            color: context.shadeColor(ShadeColors.textMuted))),
-                    const SizedBox(height: 12),
-                    Card(
-                        child: Column(children: [
+    return ShadeSocialProfile(
+      key: ValueKey(peer),
+      viewer: c.account,
+      account: peer,
+      name: c.peerName(peer),
+      tag: c.peerHandle(peer) == null ? 'Публичный ник не назначен' : '@${c.peerHandle(peer)}',
+      aliases: c.peerAliases(peer),
+      avatar: AccountAvatar(controller: c, account: peer, size: 68),
+      back: openChat,
+      request: c.dispatch,
+      collection: StickerCollection(username: peer, owner: false, backend: AlphaStickerBackend(c)),
+      contact: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (statusLine != null) ListTile(title: Text(statusLine)),
                       // Три состояния доверия: сверен вручную, TOFU, не закреплён.
                       ListTile(
                           leading: Icon(
@@ -2285,32 +2151,8 @@ class _PeerProfile extends StatelessWidget {
                                       content: Text('Никнейм скопирован')));
                             }
                           }),
-                    ])),
-                    const SizedBox(height: 24),
-                    Text('ПОДАРКИ · ВИНИЛОВАЯ СТЕНА',
-                        style: TextStyle(
-                            fontSize: 11,
-                            letterSpacing: 1.5,
-                            color: context.shadeColor(ShadeColors.textMuted))),
-                    StickerCollection(
-                        username: peer,
-                        owner: false,
-                        backend: AlphaStickerBackend(controller)),
-                    const SizedBox(height: 20),
-                    OutlinedButton.icon(
-                        onPressed: openChat,
-                        icon: const Icon(Icons.chat_bubble_outline_rounded),
-                        label: const Text('Открыть переписку')),
-                    const SizedBox(height: 20),
-                    Text(
-                        'Shade подтверждает ключи только вашей личной сверкой.\nGoogle и сервер не гарантируют личность собеседника.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 12,
-                            height: 1.6,
-                            color: context.shadeColor(ShadeColors.textMuted))),
-                  ])))),
-    ]);
+      ]),
+    );
   }
 }
 

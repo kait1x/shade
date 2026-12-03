@@ -4,7 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:shade/core/widgets/shade_profile_layout.dart';
+import 'package:shade/features/profile/presentation/shade_social_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shade/core/services/device_v2/crypto.dart';
@@ -16,7 +16,6 @@ import 'package:shade/features/web/presentation/alpha_avatar_editor.dart';
 import 'package:shade/core/database/database_service.dart';
 import 'package:shade/features/auth/data/repositories/auth_notifier.dart'
     show databaseServiceProvider;
-import '../../feed/shade_feed.dart';
 import 'v2_providers.dart';
 
 class PublicProfile {
@@ -27,7 +26,8 @@ class PublicProfile {
   final Uint8List? image;
   final int revision;
   PublicProfile(Map<String, dynamic> json, String account)
-      : handle = json.containsKey('handle') ? json['handle'] as String? : account,
+      : handle =
+            json.containsKey('handle') ? json['handle'] as String? : account,
         aliases = (json['aliases'] as List?)?.cast<String>() ?? const [],
         name = json['displayName'] as String? ?? '',
         frame = AvatarFrame.values.firstWhere((f) => f.name == json['frame'],
@@ -191,8 +191,9 @@ final v2PublicSessionProvider =
   return session['account'] == social.repo.account ? session : null;
 });
 
-final v2EmailProvider = Provider.autoDispose<AsyncValue<String?>>((ref) =>
-    ref.watch(v2PublicSessionProvider).whenData((data) => data?['email'] as String?));
+final v2EmailProvider = Provider.autoDispose<AsyncValue<String?>>((ref) => ref
+    .watch(v2PublicSessionProvider)
+    .whenData((data) => data?['email'] as String?));
 
 final publicProfileProvider = FutureProvider.autoDispose
     .family<PublicProfile?, String>((ref, name) async {
@@ -226,67 +227,36 @@ Future<String?> _editText(
               ]));
 }
 
-class ProfileEditorControl extends ConsumerWidget {
-  final String account;
-  final Widget? avatar;
-  final bool avatarShortcut;
-  const ProfileEditorControl(this.account,
-      {super.key, this.avatar, this.avatarShortcut = false});
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final social = ref.watch(v2SocialProvider);
-    final result = ref.watch(publicProfileProvider(account));
-    final profile = result.valueOrNull;
-    if (social == null) {
-      return avatar ??
-          const ShadeProfileAction(Icons.edit_outlined, 'Имя', null,
-              primary: true);
-    }
-    Future<void> editAvatar() async {
-      final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
-        builder: (_) => AlphaAvatarEditor(
-          initialName:
-              profile?.name.isNotEmpty == true ? profile!.name : account,
-          initialImage: profile?.image,
-          initialFrame: profile?.frame ?? AvatarFrame.none,
-          save: ({required frame, required replaceImage, image}) async {
-            final revision =
-                profile?.revision ?? (await social.profile(account)).revision;
-            await social.avatar(revision, frame, replaceImage, image);
-          },
-        ),
-      ));
-      if (changed == true && context.mounted)
-        ref.invalidate(publicProfileProvider(account));
-    }
+Future<void> editV2ProfileName(BuildContext context, WidgetRef ref,
+    V2Social social, String account, String current) async {
+  final value = await _editText(context, 'Отображаемое имя', current, 64);
+  if (value == null || value.isEmpty || !context.mounted) return;
+  try {
+    await social.name(value);
+    if (context.mounted) ref.invalidate(publicProfileProvider(account));
+  } catch (_) {
+    if (context.mounted)
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось сохранить имя')));
+  }
+}
 
-    if (avatarShortcut) {
-      return ListTile(
-        leading: const Icon(Icons.add_a_photo_outlined),
-        title: const Text('Изменить аватар'),
-        trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: editAvatar,
-      );
-    }
-    final preview = avatar;
-    if (preview != null) {
-      return ShadeAvatarEdit(avatar: preview, onTap: editAvatar);
-    }
-    return ShadeProfileAction(Icons.edit_outlined, 'Имя', () async {
-      final value =
-          await _editText(context, 'Отображаемое имя', profile?.name ?? '', 64);
-      if (value == null || value.isEmpty || !context.mounted) return;
-      try {
-        await social.name(value);
-        if (context.mounted) ref.invalidate(publicProfileProvider(account));
-      } catch (_) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Не удалось сохранить имя')),
-          );
-        }
-      }
-    }, primary: true);
+Future<void> editV2ProfileAvatar(BuildContext context, WidgetRef ref,
+    V2Social social, String account, PublicProfile? profile) async {
+  final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
+    builder: (_) => AlphaAvatarEditor(
+      initialName: profile?.name.isNotEmpty == true ? profile!.name : account,
+      initialImage: profile?.image,
+      initialFrame: profile?.frame ?? AvatarFrame.none,
+      save: ({required frame, required replaceImage, image}) async {
+        final revision =
+            profile?.revision ?? (await social.profile(account)).revision;
+        await social.avatar(revision, frame, replaceImage, image);
+      },
+    ),
+  ));
+  if (changed == true && context.mounted) {
+    ref.invalidate(publicProfileProvider(account));
   }
 }
 
@@ -317,99 +287,80 @@ class _PeerProfileState extends ConsumerState<PeerProfile> {
     final profile = result.valueOrNull;
     final social = ref.watch(v2SocialProvider)!;
     return Scaffold(
-        appBar: AppBar(title: const Text('Профиль собеседника')),
-        body: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-            children: [
-              Center(
-                  child: AvatarView(
-                      name: peer,
-                      size: 96,
-                      image: profile?.image,
-                      frame: profile?.frame ?? AvatarFrame.none)),
-              Text(profile?.name.isNotEmpty == true ? profile!.name : '@$peer',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.headlineSmall),
-              if (profile?.handle case final String handle)
-                Center(child: SelectableText('@$handle'))
-              else if (profile != null)
-                const Center(child: Text('Публичный ник не назначен')),
-              if (profile != null && profile.aliases.isNotEmpty)
-                Center(child: SelectableText(
-                    'Также ${profile.aliases.map((name) => '@$name').join(', ')}')),
-              if (result.hasError)
-                TextButton(
-                    onPressed: () =>
-                        ref.invalidate(publicProfileProvider(peer)),
-                    child: const Text('Загрузить профиль')),
-              ListTile(
-                leading: const Icon(Icons.dynamic_feed_outlined),
-                title: const Text('Публикации'),
-                onTap: () => ShadeFeed.profile(
-                    context, social.repo.account, peer, social.feed,
-                    avatar: V2Social.feedAvatar),
-              ),
-              FutureBuilder<String?>(
-                  future: note,
-                  builder: (ctx, snap) => ListTile(
-                      leading: const Icon(Icons.note_alt_outlined),
-                      title: const Text('Личная заметка'),
-                      subtitle: Text(snap.data ?? 'Видна только вам'),
-                      onTap: snap.connectionState != ConnectionState.done
-                          ? null
-                          : () async {
-                              final value = await _editText(context,
-                                  'Личная заметка', snap.data ?? '', 500);
-                              if (value == null) return;
-                              try {
-                                await storage.write(key: noteKey, value: value);
-                                if (mounted)
-                                  setState(() => note = Future.value(value));
-                              } catch (_) {
-                                if (ctx.mounted)
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                      const SnackBar(
-                                          content: Text(
-                                              'Не удалось сохранить заметку')));
-                              }
-                            })),
-              ListTile(
-                  leading: const Icon(Icons.verified_user_outlined),
-                  title: const Text('Сверить код безопасности'),
-                  onTap: () async {
-                    final code = await _editText(
-                        context, 'Код из профиля собеседника', '', 96);
-                    if (code == null || !mounted) return;
-                    try {
-                      await ref.read(v2ChatListProvider.notifier).addContact(
-                          peer,
-                          code.toLowerCase().replaceAll(RegExp(r'\s+'), ''));
-                      if (context.mounted)
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Код подтверждён')));
-                    } catch (_) {
-                      if (context.mounted)
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                            content: Text(
-                                'Не удалось подтвердить код. Проверьте код и подключение.')));
-                    }
-                  }),
-              FilledButton.icon(
-                  icon: const Icon(Icons.card_giftcard),
-                  label: const Text('Подарить стикер'),
-                  onPressed: () async {
-                    final sent = await showDialog<bool>(
-                        context: context,
-                        builder: (_) => GiftDialog(peer, backend: social));
-                    if (sent == true && mounted) setState(() => wallVersion++);
-                  }),
-              StickerCollection(
-                  key: ValueKey(wallVersion),
-                  username: peer,
-                  owner: false,
-                  backend: social)
-            ]));
+      body: SafeArea(
+        bottom: false,
+        child: ShadeSocialProfile(
+          key: ValueKey(peer),
+          account: peer,
+          viewer: social.repo.account,
+          name: profile?.name.isNotEmpty == true ? profile!.name : '@$peer',
+          tag: profile == null
+              ? '@$peer'
+              : profile.handle == null
+                  ? 'Публичный ник не назначен'
+                  : '@${profile.handle}',
+          aliases: profile?.aliases ?? const [],
+          avatar: AvatarView(
+              name: peer,
+              size: 68,
+              image: profile?.image,
+              frame: profile?.frame ?? AvatarFrame.none),
+          back: () => Navigator.pop(context),
+          request: social.feed,
+          collection:
+              StickerCollection(username: peer, owner: false, backend: social),
+          contact: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (result.hasError)
+              TextButton(
+                  onPressed: () => ref.invalidate(publicProfileProvider(peer)),
+                  child: const Text('Загрузить профиль')),
+            FutureBuilder<String?>(
+                future: note,
+                builder: (ctx, snap) => ListTile(
+                    leading: const Icon(Icons.note_alt_outlined),
+                    title: const Text('Личная заметка'),
+                    subtitle: Text(snap.data ?? 'Видна только вам'),
+                    onTap: snap.connectionState != ConnectionState.done
+                        ? null
+                        : () async {
+                            final value = await _editText(context,
+                                'Личная заметка', snap.data ?? '', 500);
+                            if (value == null) return;
+                            try {
+                              await storage.write(key: noteKey, value: value);
+                              if (mounted)
+                                setState(() => note = Future.value(value));
+                            } catch (_) {
+                              if (ctx.mounted)
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                    const SnackBar(
+                                        content: Text(
+                                            'Не удалось сохранить заметку')));
+                            }
+                          })),
+            ListTile(
+                leading: const Icon(Icons.verified_user_outlined),
+                title: const Text('Сверить код безопасности'),
+                onTap: () async {
+                  final code = await _editText(
+                      context, 'Код из профиля собеседника', '', 96);
+                  if (code == null || !mounted) return;
+                  try {
+                    await ref.read(v2ChatListProvider.notifier).addContact(peer,
+                        code.toLowerCase().replaceAll(RegExp(r'\s+'), ''));
+                    if (context.mounted)
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Код подтверждён')));
+                  } catch (_) {
+                    if (context.mounted)
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text(
+                              'Не удалось подтвердить код. Проверьте код и подключение.')));
+                  }
+                }),
+          ]),
+        ),
+      ),
+    );
   }
-
-  int wallVersion = 0;
 }

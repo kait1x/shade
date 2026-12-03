@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 
 import 'v2_providers.dart';
+import 'v2_profile_screen.dart';
 import 'v2_push.dart';
 import 'v2_recovery_setup.dart';
 
@@ -12,6 +13,7 @@ class V2SettingsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final profile = ref.watch(v2ProfileProvider).valueOrNull;
     final push = ref.watch(androidPushProvider);
     final repository = ref.read(v2SessionProvider.notifier).repository;
     final snapshot = repository?.accountSnapshot;
@@ -76,6 +78,7 @@ class V2SettingsScreen extends ConsumerWidget {
                   ],
                 ]),
               ),
+              if (profile != null) V2AccountDetails(profile: profile),
             ],
           ),
         ),

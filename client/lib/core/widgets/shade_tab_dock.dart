@@ -9,20 +9,18 @@ class ShadeTabDock extends StatelessWidget {
     super.key,
     required this.selectedIndex,
     required this.onSelected,
-    this.showFeed = false,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onSelected;
 
-  final bool showFeed;
-
-  List<(IconData, String)> get _destinations => [
-        (Icons.chat_bubble_outline_rounded, 'Чаты'),
-        (Icons.settings_outlined, 'Настройки'),
-        (Icons.person_outline_rounded, 'Профиль'),
-        if (showFeed) (Icons.dynamic_feed_outlined, 'Лента'),
-      ];
+  static const _destinations = [
+    (Icons.dynamic_feed_outlined, 'Лента'),
+    (Icons.search_rounded, 'Поиск'),
+    (Icons.chat_bubble_outline_rounded, 'Чаты'),
+    (Icons.notifications_none_rounded, 'События'),
+    (Icons.person_outline_rounded, 'Профиль'),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -59,13 +57,15 @@ class ShadeTabDock extends StatelessWidget {
                         widthFactor: 1 / _destinations.length,
                         heightFactor: 1,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 2, vertical: 1),
                           child: DecoratedBox(
+                            key: const ValueKey('shade-dock-pill'),
                             decoration: BoxDecoration(
                               color: light
                                   ? const Color(0xFFE0E5EA)
                                   : const Color(0x23FFFFFF),
-                              borderRadius: BorderRadius.circular(22),
+                              borderRadius: BorderRadius.circular(16),
                               border: Border.all(
                                   color: light
                                       ? const Color(0xFFD2D8DE)

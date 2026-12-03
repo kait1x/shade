@@ -1,23 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import 'package:shade/core/theme/shade_theme.dart';
-import 'shade_glass.dart';
 import 'shade_logo.dart';
+import '../data/shade_chat_preferences.dart';
 import 'shade_motion.dart';
 
 /// The native and web chat lists use the same visual components.
 class ShadeChatsAppBar extends StatelessWidget {
-  const ShadeChatsAppBar({
-    super.key,
-    required this.searchVisible,
-    required this.onToggleSearch,
-    this.actions = const [],
-  });
-
-  final bool searchVisible;
-  final VoidCallback onToggleSearch;
-  final List<Widget> actions;
+  const ShadeChatsAppBar({super.key});
 
   @override
   Widget build(BuildContext context) => SliverAppBar(
@@ -25,10 +17,10 @@ class ShadeChatsAppBar extends StatelessWidget {
         primary: false,
         backgroundColor: context.shadeColor(ShadeColors.black),
         surfaceTintColor: Colors.transparent,
-        toolbarHeight: 52,
+        toolbarHeight: 44,
         titleSpacing: 18,
         title: const Row(mainAxisSize: MainAxisSize.min, children: [
-          ShadeLogo(size: 24),
+          ShadeLogo(size: 22),
           SizedBox(width: 9),
           Flexible(
               child: Text(
@@ -39,84 +31,62 @@ class ShadeChatsAppBar extends StatelessWidget {
                 fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: 2.8),
           )),
         ]),
-        actions: [
-          IconButton(
-            tooltip: searchVisible ? 'Скрыть поиск' : 'Поиск',
-            onPressed: onToggleSearch,
-            icon: Icon(searchVisible
-                ? Icons.search_off_rounded
-                : Icons.search_rounded),
-          ),
-          ...actions,
-          const SizedBox(width: 8),
-        ],
       );
 }
 
 class ShadeChatsHeader extends StatelessWidget {
   const ShadeChatsHeader({
     super.key,
-    required this.searchVisible,
     required this.controller,
     required this.focusNode,
     required this.onQueryChanged,
-    required this.savedOnly,
+    required this.filter,
     required this.onFilterChanged,
   });
 
-  final bool searchVisible, savedOnly;
+  final ShadeChatFilter filter;
   final TextEditingController controller;
   final FocusNode focusNode;
   final ValueChanged<String> onQueryChanged;
-  final ValueChanged<bool> onFilterChanged;
+  final ValueChanged<ShadeChatFilter> onFilterChanged;
 
   @override
   Widget build(BuildContext context) {
     final duration = ShadeMotion.duration(context, 200);
-    final search = !searchVisible
-        ? const SizedBox(width: double.infinity)
-        : Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: _searchField(context, duration),
-          );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 6),
+      padding: const EdgeInsets.fromLTRB(18, 3, 18, 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Сообщения',
             style: TextStyle(
-                fontSize: 32,
+                fontSize: 25,
                 height: 1.12,
                 fontWeight: FontWeight.w700,
-                letterSpacing: -1.1)),
-        if (duration == Duration.zero)
-          search
-        else
-          AnimatedSize(
-            duration: duration,
-            alignment: Alignment.topCenter,
-            curve: Curves.easeOutCubic,
-            child: search,
-          ),
-        const SizedBox(height: 6),
-        Wrap(spacing: 7, children: [
-          _filter(context, 'Все чаты', false),
-          _filter(context, 'Избранное', true),
+                letterSpacing: -.55)),
+        const SizedBox(height: 8),
+        _searchField(context, duration),
+        const SizedBox(height: 3),
+        Wrap(spacing: 6, children: [
+          for (final option in ShadeChatFilter.values) _filter(context, option),
         ]),
       ]),
     );
   }
 
   Widget _searchField(BuildContext context, Duration duration) {
-    final radius = BorderRadius.circular(17);
+    final radius = BorderRadius.circular(11);
     return ListenableBuilder(
       listenable: focusNode,
       builder: (context, child) => AnimatedContainer(
         duration: duration,
         curve: Curves.easeOutCubic,
-        decoration: ShadeGlass.graphite(
-          radius,
-          light: Theme.of(context).brightness == Brightness.light,
-          border: focusNode.hasFocus ? ShadeGlass.focusedRim : ShadeGlass.rim,
+        decoration: BoxDecoration(
+          color: context.shadeColor(ShadeColors.surfaceCard),
+          borderRadius: radius,
+          border: Border.all(
+            color: focusNode.hasFocus
+                ? context.shadeColor(ShadeColors.textMuted)
+                : context.shadeColor(ShadeColors.greyBorder),
+          ),
         ),
         child: child,
       ),
@@ -134,9 +104,10 @@ class ShadeChatsHeader extends StatelessWidget {
           filled: false,
           isDense: true,
           prefixIcon: const Icon(Icons.search_rounded,
-              size: 20, color: Color(0xFF99999F)),
+              size: 17, color: Color(0xFF99999F)),
+          prefixIconConstraints: const BoxConstraints(minWidth: 36),
           contentPadding:
-              const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
           border: InputBorder.none,
           enabledBorder: InputBorder.none,
           focusedBorder: InputBorder.none,
@@ -147,6 +118,8 @@ class ShadeChatsHeader extends StatelessWidget {
                 ? const SizedBox.shrink()
                 : IconButton(
                     tooltip: 'Очистить поиск',
+                    constraints:
+                        const BoxConstraints(minWidth: 40, minHeight: 38),
                     icon: const Icon(Icons.close_rounded, size: 18),
                     onPressed: () {
                       controller.clear();
@@ -159,140 +132,58 @@ class ShadeChatsHeader extends StatelessWidget {
     );
   }
 
-  Widget _filter(BuildContext context, String label, bool saved) {
-    final selected = savedOnly == saved;
-    final radius = BorderRadius.circular(14);
-    return Semantics(
+  Widget _filter(BuildContext context, ShadeChatFilter option) {
+    final selected = filter == option;
+    return ChoiceChip(
+      key: ValueKey('shade-chat-filter-${option.name}'),
+      label: Text(option.label),
       selected: selected,
-      button: true,
-      child: Tooltip(
-        message:
-            saved ? 'Показать только личные заметки' : 'Показать все переписки',
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            key: ValueKey(saved ? 'v2-saved-filter' : 'v2-all-filter'),
-            borderRadius: radius,
-            onTap: () {
-              if (selected) return;
-              ShadeMotion.selection(context);
-              onFilterChanged(saved);
-            },
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Center(
-                widthFactor: 1,
-                child: AnimatedContainer(
-                  duration: ShadeMotion.duration(context, 180),
-                  curve: Curves.easeOutCubic,
-                  decoration: selected
-                      ? BoxDecoration(
-                          color: context.shadeColor(ShadeColors.textPrimary),
-                          borderRadius: radius,
-                          border: Border.all(
-                              color:
-                                  context.shadeColor(ShadeColors.textPrimary)))
-                      : ShadeGlass.graphite(radius,
-                          light:
-                              Theme.of(context).brightness == Brightness.light),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                  child: AnimatedDefaultTextStyle(
-                    duration: ShadeMotion.duration(context, 180),
-                    curve: Curves.easeOutCubic,
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: selected
-                            ? context.shadeColor(ShadeColors.black)
-                            : context.shadeColor(ShadeColors.textPrimary)),
-                    child: Text(label),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+      showCheckmark: false,
+      visualDensity: VisualDensity.compact,
+      labelStyle: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: context.shadeColor(
+            selected ? ShadeColors.black : ShadeColors.textSecondary),
       ),
+      selectedColor: context.shadeColor(ShadeColors.textPrimary),
+      backgroundColor: context.shadeColor(ShadeColors.black),
+      side: BorderSide(
+          color: context.shadeColor(
+              selected ? ShadeColors.textPrimary : ShadeColors.greyBorder)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      onSelected: (active) {
+        if (!active) return;
+        ShadeMotion.selection(context);
+        onFilterChanged(option);
+      },
     );
   }
 }
 
-bool? shadeComposeCompact(ScrollNotification event) {
-  if (event.depth != 0 || event is! UserScrollNotification) return null;
-  if (event.direction == ScrollDirection.reverse &&
-      event.metrics.maxScrollExtent > 0) {
-    return true;
-  }
-  if (event.direction == ScrollDirection.forward ||
-      event.metrics.extentBefore <= 0) {
-    return false;
-  }
-  return null;
-}
-
 class ShadeComposeButton extends StatelessWidget {
-  const ShadeComposeButton(
-      {super.key, required this.compact, required this.onPressed});
+  const ShadeComposeButton({super.key, required this.onPressed});
 
-  final bool compact;
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
-    final duration = ShadeMotion.duration(context, 210);
-    return LayoutBuilder(builder: (context, constraints) {
-      final labelWidth = (MediaQuery.textScalerOf(context).scale(14) * 4.8 + 62)
-          .clamp(126.0, constraints.maxWidth.clamp(126.0, 230.0));
-      return AnimatedContainer(
-        key: const ValueKey('v2-compose'),
-        width: compact ? 48 : labelWidth,
-        height: 48,
-        duration: duration,
-        curve: Curves.easeOutCubic,
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: 48,
         child: ShadeTapScale(
           child: FloatingActionButton(
+            key: const ValueKey('v2-compose'),
             heroTag: null,
             tooltip: 'Новый чат',
             elevation: 1,
-            focusElevation: 1,
-            hoverElevation: 1,
-            highlightElevation: 1,
             backgroundColor: context.shadeColor(ShadeColors.textPrimary),
             foregroundColor: context.shadeColor(ShadeColors.black),
-            shape: const StadiumBorder(),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             onPressed: onPressed,
-            child: ClipRect(
-              child: Stack(fit: StackFit.expand, children: [
-                const Positioned(
-                    left: 14,
-                    top: 14,
-                    child: Icon(Icons.edit_outlined, size: 20)),
-                Positioned(
-                  left: 41,
-                  right: 10,
-                  top: 0,
-                  bottom: 0,
-                  child: AnimatedOpacity(
-                    opacity: compact ? 0 : 1,
-                    duration: duration,
-                    child: const Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text('Написать',
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.clip,
-                            style: TextStyle(
-                                fontSize: 14, fontWeight: FontWeight.w700))),
-                  ),
-                ),
-              ]),
-            ),
+            child: const Icon(Icons.edit_outlined, size: 20),
           ),
         ),
       );
-    });
-  }
 }
 
 class ShadeChatRow extends StatelessWidget {
@@ -307,6 +198,10 @@ class ShadeChatRow extends StatelessWidget {
     this.selected = false,
     this.time,
     this.status,
+    this.typingUntil,
+    this.pinned = false,
+    this.favorite = false,
+    this.onAction,
   });
 
   final String title, preview;
@@ -316,6 +211,9 @@ class ShadeChatRow extends StatelessWidget {
   final bool confirmed, selected;
   final int? time;
   final String? status;
+  final int? typingUntil;
+  final bool pinned, favorite;
+  final ValueChanged<ShadeChatAction>? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -327,10 +225,14 @@ class ShadeChatRow extends StatelessWidget {
           : Colors.transparent,
       child: InkWell(
         onTap: onOpen,
+        onLongPress: onAction == null ? null : () => _menu(context),
+        onSecondaryTapUp: onAction == null
+            ? null
+            : (event) => _menu(context, event.globalPosition),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 62),
+          constraints: const BoxConstraints(minHeight: 56),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
             child: Row(children: [
               avatar,
               const SizedBox(width: 12),
@@ -344,19 +246,31 @@ class ShadeChatRow extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                fontSize: 16,
+                                fontSize: 15,
                                 color:
                                     context.shadeColor(ShadeColors.textPrimary),
                                 fontWeight: unread
                                     ? FontWeight.w700
                                     : FontWeight.w600))),
+                    if (pinned || favorite)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 5),
+                        child: Icon(
+                            pinned
+                                ? Icons.push_pin_outlined
+                                : Icons.star_border_rounded,
+                            semanticLabel:
+                                pinned ? 'Закреплён' : 'Избранный чат',
+                            size: 13,
+                            color: context.shadeColor(ShadeColors.textMuted)),
+                      ),
                     if (time != null) ...[
                       const SizedBox(width: 8),
                       Text(
                         _formatTime(context, time!),
                         maxLines: 1,
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 11,
                           color: unread
                               ? context.shadeColor(ShadeColors.textPrimary)
                               : context.shadeColor(ShadeColors.textMuted),
@@ -365,7 +279,7 @@ class ShadeChatRow extends StatelessWidget {
                       ),
                     ],
                   ]),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2),
                   Row(children: [
                     if (statusIcon != null) ...[
                       statusIcon,
@@ -381,16 +295,18 @@ class ShadeChatRow extends StatelessWidget {
                       const SizedBox(width: 5),
                     ],
                     Expanded(
-                        child: Text(preview,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 13,
-                                color: unread
-                                    ? context
-                                        .shadeColor(ShadeColors.textPrimary)
-                                    : context.shadeColor(
-                                        ShadeColors.textSecondary)))),
+                        child: ShadeChatPreview(
+                            expiresAt: typingUntil,
+                            child: Text(preview,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 13,
+                                    color: unread
+                                        ? context
+                                            .shadeColor(ShadeColors.textPrimary)
+                                        : context.shadeColor(
+                                            ShadeColors.textSecondary))))),
                     if (unread)
                       Padding(
                         padding: const EdgeInsets.only(left: 8),
@@ -398,6 +314,8 @@ class ShadeChatRow extends StatelessWidget {
                           backgroundColor:
                               context.shadeColor(ShadeColors.textPrimary),
                           textColor: context.shadeColor(ShadeColors.black),
+                          textStyle: const TextStyle(
+                              fontSize: 10, fontWeight: FontWeight.w700),
                           label: Text(unreadCount > 99 ? '99+' : '$unreadCount',
                               semanticsLabel: '$unreadCount непрочитанных'),
                         ),
@@ -410,6 +328,31 @@ class ShadeChatRow extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _menu(BuildContext context, [Offset? point]) async {
+    ShadeMotion.selection(context);
+    final overlay =
+        Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+    final row = context.findRenderObject() as RenderBox;
+    final origin = overlay.globalToLocal(point ??
+        row.localToGlobal(Offset(row.size.width - 18, row.size.height)));
+    final action = await showMenu<ShadeChatAction>(
+      context: context,
+      position: RelativeRect.fromSize(origin & Size.zero, overlay.size),
+      items: [
+        PopupMenuItem(
+          value: ShadeChatAction.pin,
+          child: Text(pinned ? 'Открепить чат' : 'Закрепить чат'),
+        ),
+        PopupMenuItem(
+          value: ShadeChatAction.favorite,
+          child:
+              Text(favorite ? 'Убрать из избранных' : 'Добавить в избранные'),
+        ),
+      ],
+    );
+    if (context.mounted && action != null) onAction?.call(action);
   }
 
   static Widget? _statusIcon(BuildContext context, String? status) {
@@ -445,5 +388,73 @@ class ShadeChatRow extends StatelessWidget {
     final month = time.month.toString().padLeft(2, '0');
     if (time.year == now.year) return '$day.$month';
     return '$day.$month.${(time.year % 100).toString().padLeft(2, '0')}';
+  }
+}
+
+class ShadeChatPreview extends StatefulWidget {
+  const ShadeChatPreview(
+      {super.key, required this.expiresAt, required this.child});
+
+  final int? expiresAt;
+  final Widget child;
+
+  @override
+  State<ShadeChatPreview> createState() => _ShadeChatPreviewState();
+}
+
+class _ShadeChatPreviewState extends State<ShadeChatPreview> {
+  Timer? _timer;
+  bool _typing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(ShadeChatPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.expiresAt != widget.expiresAt) _schedule();
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    final remaining =
+        (widget.expiresAt ?? 0) - DateTime.now().millisecondsSinceEpoch;
+    _typing = remaining > 0;
+    if (_typing) {
+      _timer = Timer(Duration(milliseconds: remaining.clamp(0, 10000)),
+          () => setState(() => _typing = false));
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _typing
+      ? Text('Печатает…',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: context.shadeColor(ShadeColors.textPrimary)))
+      : widget.child;
+}
+
+Future<void> changeShadeChatPreference(
+    BuildContext context,
+    ShadeChatPreferences preferences,
+    String peer,
+    ShadeChatAction action) async {
+  final saved = await preferences.toggle(peer, action);
+  if (!saved && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось сохранить настройку чата.')));
   }
 }

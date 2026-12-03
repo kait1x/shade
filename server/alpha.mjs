@@ -10,7 +10,7 @@ import https from 'node:https';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, createHash, createPublicKey } from 'node:crypto';
+import { randomBytes, createHash, createHmac, createPublicKey, timingSafeEqual } from 'node:crypto';
 import { OAuth2Client } from 'google-auth-library';
 import { Server } from 'socket.io';
 import { createRequire } from 'node:module';
@@ -19,7 +19,7 @@ const webPush = require('web-push');
 import { createAuthProof } from './auth-proof.js';
 import { createDeviceRegistry, operationDigest, legacyRoot } from './multidevice/registry.mjs';
 import { createV2Stickers } from './multidevice/v2-stickers.mjs';
-import { createFeed, isFeedOperation } from './multidevice/feed.mjs';
+import { createFeed, feedVideoPath, isFeedOperation } from './multidevice/feed.mjs';
 import { createPublicHandles } from './multidevice/public-handles.mjs';
 import { createAdminServer } from './admin.mjs';
 import { check, ACCOUNT, verify, requestText, hash, manifestText, genesisText, verifyRotation, publicKey } from '../client/web/protocol/device-v2.mjs';
@@ -640,6 +640,29 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     res.json({ nonce: registry.challenge(account, id, operation) });
   }));
   const feed = createFeed({ registry, dataDir, publicHandles });
+  // The browser's native video element uses Range GETs and cannot attach the
+  // JSON device proof. A signed operation issues a short session-bound grant.
+  const mediaKey = randomBytes(32);
+  const mediaSignature = (sid, account, device, id, expires) =>
+    createHmac('sha256', mediaKey).update(JSON.stringify([sid, account, device, id, expires])).digest();
+  app.get('/api/v2/feed-media/:id', requireSession, denyRecovery, wrap(async (req, res, next) => {
+    const { id } = req.params;
+    const { device, expires, signature } = req.query;
+    const account = sessionAccount(req.alphaSession);
+    const expiry = Number(expires);
+    if (!account || !/^[a-f0-9]{32}$/.test(id) || typeof device !== 'string' ||
+        typeof expires !== 'string' || !Number.isSafeInteger(expiry) ||
+        expiry <= Date.now() || typeof signature !== 'string' || !/^[a-f0-9]{64}$/.test(signature) ||
+        !timingSafeEqual(Buffer.from(signature, 'hex'), mediaSignature(req.alphaSid, account, device, id, expiry)) ||
+        !registry.deviceIds(account).includes(device)) {
+      return res.status(403).json({ error: 'operation_rejected' });
+    }
+    await feed('feed.video', { id, stream: true }, account);
+    res.type('video/mp4').set('Cache-Control', 'private, no-store');
+    res.sendFile(feedVideoPath(dataDir, id), error => {
+      if (error) next(error);
+    });
+  }));
   const room = (account, id) => `${account}:${id}`;
   app.post('/api/v2/operation', requireSession, wrap(async (req, res) => {
     const { op, body = null, auth } = req.body;
@@ -665,6 +688,12 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     if (isFeedOperation(op)) {
       await registry.authorize(auth, await operationDigest(op, body));
       result = await feed(op, body, auth.account);
+      if (op === 'feed.video' && body?.stream === true) {
+        const expires = Date.now() + 10 * 60 * 1000;
+        const signature = mediaSignature(req.alphaSid, auth.account, auth.id, body.id, expires).toString('hex');
+        const query = new URLSearchParams({ device: auth.id, expires, signature });
+        result = { url: '/api/v2/feed-media/' + body.id + '?' + query };
+      }
     } else if (op === 'send' || op === 'send.batch') {
       const batch = op === 'send.batch';
       if (batch) check(Array.isArray(body) && body.length >= 2 && body.length <= 8 && body[0], 'Invalid send batch');

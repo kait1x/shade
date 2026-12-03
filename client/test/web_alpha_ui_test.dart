@@ -475,15 +475,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('conversation-profile')));
     await tester.pumpAndSettle();
-    expect(find.text('Профиль собеседника'), findsOneWidget);
+    expect(find.text('Настройки контакта'), findsOneWidget);
+    await tester.tap(find.text('Настройки контакта'));
+    await tester.pumpAndSettle();
     expect(find.text('Ключ собеседника проверен'), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
     await tester.tap(find.text('Ключ собеседника проверен'));
     await tester.pumpAndSettle();
     expect(actions.where((entry) => entry['action'] == 'verify').length, 1);
+    Navigator.of(tester.element(find.text('Копировать ник'))).pop();
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Назад к переписке'));
     await tester.pumpAndSettle();
-    expect(find.text('Профиль собеседника'), findsNothing);
+    expect(find.text('Настройки контакта'), findsNothing);
     expect(find.byKey(const Key('message-field')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
@@ -700,12 +704,14 @@ void main() {
     // Peer profile: copy nickname.
     await tester.tap(find.byKey(const Key('conversation-profile')));
     await tester.pumpAndSettle();
-    expect(find.text('Профиль собеседника'), findsOneWidget);
+    expect(find.text('Настройки контакта'), findsOneWidget);
+    await tester.tap(find.text('Настройки контакта'));
+    await tester.pumpAndSettle();
     expect(find.text('Добавить заметку'), findsOneWidget);
     await tester.tap(find.text('Копировать ник'));
     await tester.pumpAndSettle();
     expect(find.text('Никнейм скопирован'), findsOneWidget);
-    expect(clipboard['text'], 'bob');
+    expect(clipboard['text'], '@bob');
     // Contact note round-trips through the encrypted client state action.
     await tester.tap(find.text('Добавить заметку'));
     await tester.pumpAndSettle();
@@ -719,6 +725,8 @@ void main() {
     expect(notePayload['account'], 'bob');
     expect(notePayload['text'], 'Работаем над проектом');
     // Back to the conversation, then to the chat list, before self profile.
+    Navigator.of(tester.element(find.text('Копировать ник'))).pop();
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Назад к переписке'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Назад к чатам'));
@@ -731,13 +739,13 @@ void main() {
         find.descendant(of: dock, matching: find.text(label));
     await tester.tap(tab('Профиль'));
     await tester.pumpAndSettle();
-    expect(tester.widget<ShadeTabDock>(dock).selectedIndex, 2);
-    await tester.tap(tab('Настройки'));
+    expect(tester.widget<ShadeTabDock>(dock).selectedIndex, 4);
+    await tester.tap(find.byTooltip('Настройки'));
     await tester.pumpAndSettle();
-    expect(tester.widget<ShadeTabDock>(dock).selectedIndex, 1);
+    expect(dock, findsNothing);
     // Logging out still requires confirmation after moving it to Settings.
     await tester.dragUntilVisible(find.text('Выйти из аккаунта'),
-        find.byType(ListView).first, const Offset(0, -160));
+        find.byType(Scrollable).first, const Offset(0, -160));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Выйти из аккаунта'));
     await tester.pumpAndSettle();
@@ -785,13 +793,14 @@ void main() {
     c.apply(data);
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Профиль'));
+    await tester.tap(find.text('Профиль'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Редактировать профиль'));
     await tester.pumpAndSettle();
     expect(find.text('Изменить аватар'), findsOneWidget);
-    // The Android-parity action row replaced the 'Добавить имя' text button.
-    expect(find.text('Имя'), findsOneWidget);
-    expect(find.text('Копировать'), findsOneWidget);
-    expect(find.text('Мой ключ'), findsOneWidget);
+    expect(find.text('Изменить имя'), findsOneWidget);
+
+    expect(find.byTooltip('Настройки'), findsOneWidget);
     await tester.tap(find.text('Изменить аватар'));
     await tester.pumpAndSettle();
     expect(find.text('Ваш образ в Shade'), findsOneWidget);
@@ -838,9 +847,11 @@ void main() {
     });
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Профиль'));
+    await tester.tap(find.text('Профиль'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Имя'));
+    await tester.tap(find.text('Редактировать профиль'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Изменить имя'));
     await tester.pumpAndSettle();
     expect(find.text('Отображаемое имя'), findsOneWidget);
     await tester.enterText(
@@ -886,7 +897,9 @@ void main() {
     });
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Профиль'));
+    await tester.tap(find.text('Профиль'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Редактировать профиль'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Изменить аватар'));
     await tester.pumpAndSettle();
@@ -928,7 +941,9 @@ void main() {
     });
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Профиль'));
+    await tester.tap(find.text('Профиль'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Редактировать профиль'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Изменить аватар'));
     await tester.pumpAndSettle();
@@ -973,9 +988,11 @@ void main() {
     c.apply(data);
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Профиль'));
+    await tester.tap(find.text('Профиль'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Имя'));
+    await tester.tap(find.text('Редактировать профиль'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Изменить имя'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Алиса');
     await tester.tap(find.text('Сохранить'));
