@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:shade/features/chats/presentation/widgets/chat_reactions.dart';
+import 'dart:ui' show FontFeature;
+import 'package:shade/features/chats/presentation/widgets/chat_message_menu.dart';
+import 'package:shade/features/chats/presentation/widgets/voice_waveform.dart';
 import 'package:shade/features/chats/presentation/widgets/conversation_title.dart';
 import 'package:flutter/material.dart';
 import '../../feed/shade_feed.dart';
@@ -25,7 +27,12 @@ bool _isVoiceMedia(Object? media) =>
     media is Map && (media['mime'] as String?)?.startsWith('audio/') == true;
 
 class _VoicePlayer extends StatefulWidget {
-  const _VoicePlayer(this.controller, this.messageRef, {required this.mine});
+  const _VoicePlayer(
+    this.controller,
+    this.messageRef, {
+    super.key,
+    required this.mine,
+  });
   final AlphaController controller;
   final String messageRef;
   final bool mine;
@@ -34,44 +41,124 @@ class _VoicePlayer extends StatefulWidget {
   State<_VoicePlayer> createState() => _VoicePlayerState();
 }
 
-class _VoicePlayerState extends State<_VoicePlayer> {
+class _VoicePlayerState extends State<_VoicePlayer> with WidgetsBindingObserver {
+  static final _activeClip = ValueNotifier<(AlphaController, String)?>(null);
+  (AlphaController, String) get _clip => (widget.controller, widget.messageRef);
+
   Timer? _timer;
+  VoiceWaveformData? _waveform;
   bool _playing = false;
   bool _busy = false;
+  bool _polling = false;
+  bool _active = false;
+  int _revision = 0;
   double _position = 0;
   double _duration = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    _activeClip.addListener(_onActiveClipChanged);
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadWaveform());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _active) {
+      unawaited(_update('voice.status'));
+    }
+  }
+
+  void _onActiveClipChanged() {
+    if (!_active || _activeClip.value == _clip) return;
+    _timer?.cancel();
+    _timer = null;
+    _revision++;
+    setState(() {
+      _active = false;
+      _playing = false;
+      _position = 0;
+    });
+  }
+
+  Future<void> _loadWaveform() async {
+    try {
+      final result = await widget.controller.dispatch('voice.waveform', {
+        'ref': widget.messageRef,
+      });
+      if (mounted)
+        setState(() => _waveform = VoiceWaveformData.fromMap(result));
+    } catch (_) {
+      // Playback remains available if the browser cannot decode an envelope.
+    }
+  }
+
   Future<void> _update(String action, [double? position]) async {
-    if (_busy) return;
-    _busy = true;
+    final poll = action == 'voice.status';
+    if (_busy || (poll && _polling)) return;
+    if (poll) {
+      _polling = true;
+    } else {
+      _busy = true;
+      _revision++;
+    }
+    final revision = _revision;
     try {
       final status = await widget.controller.dispatch(action, {
         'ref': widget.messageRef,
         if (position != null) 'position': position,
       });
-      if (!mounted || status is! Map) return;
+      if (!mounted || revision != _revision || status is! Map) return;
+      if (action == 'voice.play' && status['active'] == true) {
+        _activeClip.value = _clip;
+      }
+      double seconds(Object? value) =>
+          value is num && value.isFinite && value >= 0 ? value.toDouble() : 0;
       setState(() {
+        _active = status['active'] == true;
         _playing = status['playing'] == true;
-        _position = (status['position'] as num?)?.toDouble() ?? 0;
-        _duration = (status['duration'] as num?)?.toDouble() ?? 0;
+        _position = seconds(status['position']);
+        final duration = seconds(status['duration']);
+        if (duration > 0) _duration = duration;
       });
       if (_playing) {
         _timer ??= Timer.periodic(
-            const Duration(milliseconds: 250), (_) => _update('voice.status'));
+          const Duration(milliseconds: 200),
+          (_) => _update('voice.status'),
+        );
       } else {
         _timer?.cancel();
         _timer = null;
       }
     } catch (_) {
-      // The web bridge already displays playback errors.
+      if (poll) {
+        _timer?.cancel();
+        _timer = null;
+        if (mounted) setState(() => _playing = false);
+      }
     } finally {
-      _busy = false;
+      if (poll) {
+        _polling = false;
+      } else {
+        _busy = false;
+      }
     }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _activeClip.removeListener(_onActiveClipChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    if (_activeClip.value == _clip) _activeClip.value = null;
+    if (_active || _busy) {
+      unawaited(
+        widget.controller
+            .act('voice.release', {'ref': widget.messageRef})
+            .catchError((Object _) {}),
+      );
+    }
     super.dispose();
   }
 
@@ -82,40 +169,50 @@ class _VoicePlayerState extends State<_VoicePlayer> {
 
   @override
   Widget build(BuildContext context) {
-    final color =
-        widget.mine ? Colors.black : Theme.of(context).colorScheme.onSurface;
+    final color = widget.mine
+        ? Colors.black
+        : Theme.of(context).colorScheme.onSurface;
+    final duration = _duration > 0 ? _duration : _waveform?.duration ?? 0;
     return SizedBox(
-      width: 226,
-      child: Row(children: [
-        IconButton.filled(
-          tooltip: _playing ? 'Пауза' : 'Голосовое',
-          onPressed: () => _update('voice.play'),
-          icon: Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Голосовое',
-                style: TextStyle(color: color, fontWeight: FontWeight.w600)),
-            if (_duration > 0)
-              Slider(
-                value: _position.clamp(0, _duration).toDouble(),
-                max: _duration,
-                onChanged: (value) => _update('voice.seek', value),
-                semanticFormatterCallback: _clock,
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: LinearProgressIndicator(value: 0, color: color),
+      width: 248,
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: _playing ? 'Пауза' : 'Голосовое',
+            color: color,
+            onPressed: () => _update('voice.play'),
+            icon: AnimatedSwitcher(
+              duration: ShadeMotion.duration(context, 180),
+              child: Icon(
+                _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                key: ValueKey(_playing),
               ),
-            if (_duration > 0)
-              Text('${_clock(_position)} / ${_clock(_duration)}',
-                  style: TextStyle(color: color, fontSize: 11)),
-          ]),
-        ),
-      ]),
+            ),
+          ),
+          Expanded(
+            child: VoiceWaveform(
+              samples: _waveform?.samples ?? const [],
+              position: _position,
+              duration: duration,
+              color: color,
+              onSeek: !_active || duration == 0
+                  ? null
+                  : (value) => _update('voice.seek', value),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            _active
+                ? '${_clock(_position)} / ${_clock(duration)}'
+                : _clock(duration),
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -629,78 +726,73 @@ class _ConversationState extends State<_Conversation>
     }
   }
 
-  void _showMessageMenu(Map<String, dynamic> m) {
-    ShadeMotion.selection(context);
-    showModalBottomSheet(
-      context: context,
-      sheetAnimationStyle: ShadeMotion.sheet(context),
-      showDragHandle: true,
-      backgroundColor: context.shadeColor(ShadeColors.surfaceCard),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-          child: SingleChildScrollView(
-              child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!['queued', 'blocked', 'retracted'].contains(m['status']))
-            ChatReactionPicker(
-              selected: m['myReaction'] as String?,
-              onPick: (emoji) async {
-                Navigator.pop(ctx);
-                try {
-                  await widget.controller.act('react', {
-                    'account': widget.controller.selected, 'ref': m['ref'], 'emoji': emoji,
-                  });
-                } catch (_) {
-                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Не удалось отправить реакцию')));
-                }
-              },
-            ),
-          ListTile(
-            leading: Icon(Icons.reply_rounded,
-                color: context.shadeColor(ShadeColors.cyan)),
-            title: Text('Ответить',
-                style: TextStyle(
-                    color: context.shadeColor(ShadeColors.textPrimary))),
+  void _showMessageMenu(Map<String, dynamic> m, Rect anchor) {
+    final peer = widget.controller.selected;
+    final ref = m['ref'] as String;
+    final retracted = m['status'] == 'retracted';
+    final available =
+        !retracted && !['queued', 'blocked'].contains(m['status']);
+    showChatMessageMenu(
+      context,
+      anchor: anchor,
+      reaction: m['myReaction'] as String?,
+      onReaction: available && peer != null
+          ? (emoji) async {
+              if (!mounted || widget.controller.selected != peer) return;
+              try {
+                await widget.controller.act('react', {
+                  'account': peer,
+                  'ref': ref,
+                  'emoji': emoji,
+                });
+              } catch (_) {
+                if (mounted)
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Не удалось отправить реакцию'),
+                    ),
+                  );
+              }
+            }
+          : null,
+      actions: [
+        if (!retracted)
+          ChatMessageAction(
+            label: 'Ответить',
+            icon: Icons.reply_rounded,
             onTap: () {
-              Navigator.pop(ctx);
-              setState(() => replyTo = {
-                    'ref': m['ref'],
-                    'from': m['from'],
-                    'text': _isVoiceMedia(m['media']) ? 'Голосовое сообщение' :
-                        m['media'] != null ? 'Фото' : m['text'],
-                  });
+              if (!mounted || widget.controller.selected != peer) return;
+              final media = m['media'];
+              setState(
+                () => replyTo = {
+                  'ref': ref,
+                  'from': m['from'],
+                  'text': _isVoiceMedia(media)
+                      ? 'Голосовое сообщение'
+                      : media != null
+                      ? 'Фото'
+                      : m['text'],
+                },
+              );
             },
           ),
-          ListTile(
-            leading: Icon(Icons.delete_outline_rounded,
-                color: context.shadeColor(ShadeColors.textSecondary)),
-            title: Text('Удалить у себя',
-                style: TextStyle(
-                    color: context.shadeColor(ShadeColors.textPrimary))),
+        ChatMessageAction(
+          label: 'Удалить у себя',
+          icon: Icons.delete_outline_rounded,
+          onTap: () {
+            if (mounted) _deleteMessage(ref);
+          },
+        ),
+        if (m['from'] == widget.controller.account && available)
+          ChatMessageAction(
+            label: 'Удалить у всех',
+            icon: Icons.delete_forever_rounded,
+            destructive: true,
             onTap: () {
-              Navigator.pop(ctx);
-              _deleteMessage(m['ref'] as String);
+              if (mounted) _retractMessage(ref);
             },
           ),
-          // Delete-for-all (contract C3): only the sender, only non-queued.
-          if (m['from'] == widget.controller.account &&
-              m['status'] != 'queued' &&
-              m['status'] != 'blocked')
-            ListTile(
-                leading: const Icon(Icons.delete_forever_rounded,
-                    color: Color(0xFFEF4444)),
-                title: const Text('Удалить у всех',
-                    style: TextStyle(color: Color(0xFFEF4444))),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _retractMessage(m['ref'] as String);
-                }),
-        ],
-      ))),
+      ],
     );
   }
 
@@ -995,6 +1087,7 @@ class _ConversationState extends State<_Conversation>
                                             voicePlayer: voice
                                                 ? _VoicePlayer(
                                                     c, m['ref'] as String,
+                                                    key: ValueKey(m['ref']),
                                                     mine: m['from'] == c.account)
                                                 : null,
                                             status: AlphaController.status(m),
@@ -1003,7 +1096,7 @@ class _ConversationState extends State<_Conversation>
                                             peerReaction: m['peerReaction'] as String?,
                                             groupedWithPrevious: grouped(items.length - 2 - i),
                                             groupedWithNext: grouped(items.length - i),
-                                            onLongPress: () => _showMessageMenu(m),
+                                            onContextMenu: (anchor) => _showMessageMenu(m, anchor),
                                             replyText: reply?['text'] as String?,
                                             replySender: reply == null
                                                 ? null

@@ -22,9 +22,10 @@ flutter_ui = client / 'build/web-alpha'
 root = client / 'build/pwa-release'
 
 shell_files = ['alpha.html', 'alpha.css', 'alpha-ui.mjs', 'alpha-client.mjs',
-               'alpha-storage.mjs', 'device_crypto.mjs',
-               'protocol/device-v2.mjs', 'alpha-manifest.json', 'alpha-sw.js',
-               'favicon.png']
+               'alpha-storage.mjs', 'device_crypto.mjs', 'device_binding.mjs',
+               'recovery-words.mjs', 'pairing.mjs', 'viewport-shim.js',
+               'voice-waveform.mjs', 'protocol/device-v2.mjs',
+               'alpha-manifest.json', 'alpha-sw.js', 'favicon.png']
 bootstrap = flutter_ui / 'flutter_bootstrap.js'
 if not bootstrap.is_file():
     raise SystemExit('Missing flutter_bootstrap.js: run "python client/tools/build_web_alpha.py" first')
@@ -59,7 +60,7 @@ digest = hashlib.sha256()
 for p in files:
     digest.update(p.relative_to(root).as_posix().encode())
     digest.update(p.read_bytes())
-critical = ['alpha.html', 'alpha-manifest.json', 'alpha-sw.js',
+critical = [*shell_files,
             'flutter-ui/flutter_bootstrap.js', 'flutter-ui/main.dart.js',
             'flutter-ui/cache-files.js', 'icons/Icon-192.png',
             'icons/Icon-512.png', 'icons/Icon-maskable-512.png',

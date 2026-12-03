@@ -659,6 +659,9 @@ void main() {
     expect(find.text('Это фото к сообщению'), findsOneWidget);
     expect(t.takeException(), isNull);
     final image = find.byType(Image);
+    await t.runAsync(() =>
+        precacheImage(t.widget<Image>(image).image, t.element(image)));
+    await t.pumpAndSettle();
     expect(t.getSize(image).width, lessThanOrEqualTo(200));
     await t.tap(image);
     await t.pumpAndSettle();

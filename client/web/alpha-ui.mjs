@@ -1,4 +1,5 @@
 import { AlphaClient, api, projectChatReactions, voiceMime } from './alpha-client.mjs';
+import { decodeVoiceWaveform } from './voice-waveform.mjs';
 import { listVaults, MIN_RECOVERY_PASSWORD_LENGTH, DEVICE_PIN_LENGTHS, validDevicePin } from './device_crypto.mjs';
 import { mergeReadMarks, readReadMarks, saveReadMarks } from './alpha-storage.mjs';
 import { b64, unb64, hash, genesisText, check } from './protocol/device-v2.mjs';
@@ -241,7 +242,8 @@ function recordVoice(account) {
       meter.hidden = false;
       const started = performance.now();
       const updateElapsed = () => {
-        elapsed.textContent = '0:' + String(Math.min(30, Math.floor((performance.now() - started) / 1000))).padStart(2, '0');
+        const seconds = Math.min(60, Math.floor((performance.now() - started) / 1000));
+        elapsed.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
       };
       updateElapsed();
       ticker = setInterval(updateElapsed, 250);
@@ -345,38 +347,85 @@ function shareLocation(account) {
 }
 
 let playingVoice;
+const voiceWaveforms = new Map();
+const voiceWaveformRequests = new Map();
+let voiceWaveformQueue = Promise.resolve();
+
+function voiceMessageMedia(ref) {
+  const media = client.state.messages.find(message => message.ref === ref)?.media;
+  return media && voiceMime(media.mime) ? media : null;
+}
+
+function voiceWaveform(ref) {
+  if (voiceWaveforms.has(ref)) return Promise.resolve(voiceWaveforms.get(ref));
+  if (voiceWaveformRequests.has(ref)) return voiceWaveformRequests.get(ref);
+  if (voiceWaveformRequests.size >= 24) return Promise.resolve(null);
+  const request = voiceWaveformQueue.then(async () => {
+    if (voiceWaveformRequests.get(ref) !== request) return null;
+    const media = voiceMessageMedia(ref);
+    if (!media) return null;
+    let waveform = null;
+    try { waveform = await decodeVoiceWaveform(unb64(media.data, 2796204), media.mime); }
+    catch { /* Playback reports invalid attachments independently. */ }
+    if (voiceWaveformRequests.get(ref) !== request) return null;
+    if (voiceWaveforms.size >= 96) voiceWaveforms.delete(voiceWaveforms.keys().next().value);
+    voiceWaveforms.set(ref, waveform);
+    return waveform;
+  }).finally(() => {
+    if (voiceWaveformRequests.get(ref) === request) voiceWaveformRequests.delete(ref);
+  });
+  voiceWaveformRequests.set(ref, request);
+  voiceWaveformQueue = request.catch(() => {});
+  return request;
+}
+
 function releaseVoice() {
   if (!playingVoice) return;
-  playingVoice.audio.pause();
-  URL.revokeObjectURL(playingVoice.url);
+  const { audio, url } = playingVoice;
   playingVoice = null;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  URL.revokeObjectURL(url);
 }
-window.addEventListener('pagehide', releaseVoice);
+function clearVoice() {
+  releaseVoice();
+  voiceWaveforms.clear();
+  voiceWaveformRequests.clear();
+}
+window.addEventListener('pagehide', clearVoice);
+
+function voiceDuration(ref, audio) {
+  if (Number.isFinite(audio?.duration) && audio.duration > 0) return audio.duration;
+  return voiceWaveforms.get(ref)?.duration ?? 0;
+}
 
 function voiceProgress(ref) {
   const audio = playingVoice?.ref === ref ? playingVoice.audio : null;
-  return { playing: !!audio && !audio.paused && !audio.ended,
-    position: audio?.currentTime ?? 0, duration: Number.isFinite(audio?.duration) ? audio.duration : 0 };
+  return { active: !!audio, playing: !!audio && !audio.paused && !audio.ended,
+    position: audio?.currentTime ?? 0, duration: voiceDuration(ref, audio) };
 }
 
 async function playVoice(ref) {
-  if (playingVoice?.ref === ref) {
-    const { audio } = playingVoice;
-    if (!audio.paused && !audio.ended) audio.pause();
-    else await audio.play();
+  if (playingVoice?.ref === ref && !playingVoice.audio.paused && !playingVoice.audio.ended) {
+    playingVoice.audio.pause();
     return voiceProgress(ref);
   }
-  const media = client.state.messages.find(message => message.ref === ref)?.media;
-  check(media && voiceMime(media.mime), 'Голосовое недоступно.');
-  const bytes = unb64(media.data, 2796204);
-  releaseVoice();
-  const audio = new Audio();
-  const url = URL.createObjectURL(new Blob([bytes], { type: media.mime }));
-  audio.src = url;
-  playingVoice = { ref, audio, url };
+  if (playingVoice?.ref !== ref) {
+    const media = voiceMessageMedia(ref);
+    check(media, 'Голосовое недоступно.');
+    const bytes = unb64(media.data, 2796204);
+    releaseVoice();
+    const audio = new Audio();
+    const url = URL.createObjectURL(new Blob([bytes], { type: media.mime }));
+    audio.src = url;
+    playingVoice = { ref, audio, url };
+  }
+  const { audio } = playingVoice;
   try { await audio.play(); }
   catch {
-    if (playingVoice?.audio === audio) releaseVoice();
+    if (playingVoice?.audio !== audio) return voiceProgress(ref);
+    releaseVoice();
     throw Error('Браузер не смог воспроизвести эту запись.');
   }
   return voiceProgress(ref);
@@ -1609,10 +1658,15 @@ async function openApp() {
         }
         case 'voice.play': return JSON.stringify({ ok: true, data: await playVoice(data.ref) });
         case 'voice.status': return JSON.stringify({ ok: true, data: voiceProgress(data.ref) });
+        case 'voice.waveform': return JSON.stringify({ ok: true, data: await voiceWaveform(data.ref) });
+        case 'voice.release':
+          if (playingVoice?.ref === data.ref) releaseVoice();
+          return JSON.stringify({ ok: true });
         case 'voice.seek': {
           const audio = playingVoice?.ref === data.ref ? playingVoice.audio : null;
-          if (audio && Number.isFinite(data.position) && Number.isFinite(audio.duration)) {
-            audio.currentTime = Math.max(0, Math.min(data.position, audio.duration));
+          const duration = voiceDuration(data.ref, audio);
+          if (audio && duration > 0 && Number.isFinite(data.position)) {
+            audio.currentTime = Math.max(0, Math.min(data.position, duration));
           }
           return JSON.stringify({ ok: true, data: voiceProgress(data.ref) });
         }
@@ -1692,7 +1746,7 @@ async function openApp() {
           notice('Зашифрованная копия сохранена на сервере Shade');
           break;
         case 'install': installGuide(); break;
-        case 'logout': releaseVoice(); await client.disablePush().catch(() => {}); client.stop(); await api('/api/logout', {}); location.reload(); break;
+        case 'logout': clearVoice(); await client.disablePush().catch(() => {}); client.stop(); await api('/api/logout', {}); location.reload(); break;
         default: throw Error('Неизвестное действие интерфейса');
       }
       return JSON.stringify({ok:true});

@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shade/core/widgets/shade_motion.dart';
 
 import 'chat_location_map.dart';
+import 'voice_waveform.dart';
 
 const _media = MethodChannel('com.shade.app/chat_media');
+final _activeVoiceId = ValueNotifier<String?>(null);
 void _showError(BuildContext context, String message) {
   if (context.mounted)
     ScaffoldMessenger.of(context)
@@ -207,6 +211,7 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
     });
     try {
       await _media.invokeMethod<void>('voice.start');
+      _activeVoiceId.value = null;
       if (!mounted || _backgrounded) {
         await _cancelRecording();
         return;
@@ -286,7 +291,7 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
                 if (_clip != null) ...[
                   NativeVoicePlayer(
                       key: ObjectKey(_clip),
-                      id: 'preview',
+                      id: 'preview-${identityHashCode(_clip)}',
                       bytes: _clip!,
                       mine: false),
                   FilledButton(
@@ -324,47 +329,136 @@ class NativeVoicePlayer extends StatefulWidget {
   State<NativeVoicePlayer> createState() => _NativeVoicePlayerState();
 }
 
-class _NativeVoicePlayerState extends State<NativeVoicePlayer> {
+class _NativeVoicePlayerState extends State<NativeVoicePlayer>
+    with WidgetsBindingObserver {
   Timer? _timer;
+  VoiceWaveformData _waveform = const VoiceWaveformData.empty();
+  bool _loadingWaveform = false;
+  bool _backgrounded = false;
   bool _busy = false;
+  bool _ready = false;
   bool _playing = false;
   bool _loading = false;
   bool _polling = false;
   int _position = 0;
-  int _duration = 0;
+  int _playerDuration = 0;
+  int _statusGeneration = 0;
+  int _waveformGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _activeVoiceId.addListener(_activeVoiceChanged);
+    unawaited(_loadWaveform());
+  }
+
+  @override
+  void didUpdateWidget(NativeVoicePlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.id != oldWidget.id) {
+      _release(oldWidget.id);
+      _statusGeneration++;
+      _waveformGeneration++;
+      _timer?.cancel();
+      _timer = null;
+      _ready =
+          _playing = _loading = _polling = _busy = _loadingWaveform = false;
+      _position = _playerDuration = 0;
+      _waveform = const VoiceWaveformData.empty();
+      unawaited(_loadWaveform());
+    }
+  }
+
+  Future<void> _loadWaveform() async {
+    if (_backgrounded || _loadingWaveform || _waveform.duration > 0) return;
+    _loadingWaveform = true;
+    final id = widget.id;
+    final generation = _waveformGeneration;
+    try {
+      final result = await _media.invokeMethod<Object?>(
+        'voice.waveform',
+        {'id': id, 'bytes': widget.bytes},
+      );
+      if (mounted && generation == _waveformGeneration) {
+        setState(() => _waveform = VoiceWaveformData.fromMap(result));
+      }
+    } catch (_) {
+      // The player can still show and seek using playback metadata.
+    } finally {
+      if (mounted && generation == _waveformGeneration)
+        _loadingWaveform = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (_backgrounded) {
+        _backgrounded = false;
+        unawaited(_loadWaveform());
+      }
+    } else if (!_backgrounded) {
+      _backgrounded = true;
+      _statusGeneration++;
+      _waveformGeneration++;
+      _busy = _loadingWaveform = false;
+      if (_activeVoiceId.value == widget.id) {
+        _activeVoiceId.value = null;
+      }
+    }
+  }
+
+  void _activeVoiceChanged() {
+    if (_activeVoiceId.value != widget.id && (_ready || _loading)) {
+      _update({});
+    }
+  }
 
   Future<void> _toggle() async {
-    if (_busy || _loading) return;
+    if (_backgrounded || _busy || _loading) return;
+    final id = widget.id;
+    final generation = ++_statusGeneration;
     _busy = true;
     try {
       final status = await _media.invokeMapMethod<String, dynamic>(
-          'voice.play', {'id': widget.id, 'bytes': widget.bytes});
-      if (!mounted) return;
+          'voice.play', {'id': id, 'bytes': widget.bytes});
+      if (!mounted || generation != _statusGeneration) return;
+      if (status != null && status.isNotEmpty) _activeVoiceId.value = id;
       _update(status ?? {});
-      _timer ??=
-          Timer.periodic(const Duration(milliseconds: 300), (_) => _poll());
+      unawaited(_loadWaveform());
     } catch (_) {
-      if (mounted) _showError(context, 'Не удалось воспроизвести запись');
+      if (mounted && generation == _statusGeneration) {
+        _showError(context, 'Не удалось воспроизвести запись');
+      }
     } finally {
-      _busy = false;
+      if (mounted && generation == _statusGeneration) _busy = false;
     }
   }
 
   Future<void> _poll() async {
-    if (_polling) return;
+    if (_polling || _busy) return;
+    final id = widget.id;
+    final generation = _statusGeneration;
     _polling = true;
     try {
-      final status = await _media.invokeMapMethod<String, dynamic>(
-              'voice.status', {'id': widget.id}) ??
+      final status = await _media
+              .invokeMapMethod<String, dynamic>('voice.status', {'id': id}) ??
           {};
-      if (!mounted) return;
-      if (status.isEmpty && _loading)
+      if (!mounted ||
+          widget.id != id ||
+          generation != _statusGeneration ||
+          _activeVoiceId.value != id) {
+        return;
+      }
+      if (status.isEmpty && _loading) {
         _showError(context, 'Не удалось воспроизвести запись');
+      }
       _update(status);
     } catch (_) {
-      if (mounted) _update({});
+      if (mounted && generation == _statusGeneration) _update({});
     } finally {
-      _polling = false;
+      if (mounted && widget.id == id) _polling = false;
     }
   }
 
@@ -372,30 +466,58 @@ class _NativeVoicePlayerState extends State<NativeVoicePlayer> {
     setState(() {
       _playing = status['playing'] == true;
       _loading = status['loading'] == true;
-      _duration = status['duration'] as int? ?? 0;
+      _ready = status.containsKey('duration');
+      _playerDuration = status['duration'] as int? ?? 0;
       _position = (status['position'] as int? ?? 0).clamp(0, _duration);
     });
-    if (!_playing && !_loading) {
+    if (_playing || _loading) {
+      _timer ??=
+          Timer.periodic(const Duration(milliseconds: 250), (_) => _poll());
+    } else {
       _timer?.cancel();
       _timer = null;
     }
   }
 
+  int get _duration =>
+      _playerDuration > 0 ? _playerDuration : _waveform.duration.round();
+
   Future<void> _seek(double value) async {
+    if (_backgrounded || _busy) return;
+    final id = widget.id;
+    final position = value.round();
+    final generation = ++_statusGeneration;
+    _busy = true;
     try {
-      await _media.invokeMethod<void>(
-          'voice.seek', {'id': widget.id, 'ms': value.round()});
-      await _poll();
+      final moved = await _media
+          .invokeMethod<bool>('voice.seek', {'id': id, 'ms': position});
+      if (!mounted || generation != _statusGeneration) return;
+      if (moved == true) {
+        setState(() => _position = position);
+      } else {
+        _update({});
+      }
     } catch (_) {
-      _showError(context, 'Не удалось перемотать запись');
+      if (mounted && generation == _statusGeneration) {
+        _showError(context, 'Не удалось перемотать запись');
+      }
+    } finally {
+      if (mounted && generation == _statusGeneration) _busy = false;
     }
+  }
+
+  void _release(String id) {
+    if (_activeVoiceId.value == id) _activeVoiceId.value = null;
+    unawaited(_media.invokeMethod<void>(
+        'voice.release', {'id': id}).catchError((Object _) {}));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _activeVoiceId.removeListener(_activeVoiceChanged);
     _timer?.cancel();
-    unawaited(_media.invokeMethod<void>(
-        'voice.release', {'id': widget.id}).catchError((Object _) {}));
+    _release(widget.id);
     super.dispose();
   }
 
@@ -404,25 +526,37 @@ class _NativeVoicePlayerState extends State<NativeVoicePlayer> {
     final color =
         widget.mine ? Colors.black87 : Theme.of(context).colorScheme.onSurface;
     return SizedBox(
-        width: 256,
+        width: 248,
         child: Row(children: [
           IconButton(
               tooltip: _playing ? 'Пауза' : 'Воспроизвести',
               onPressed: _loading ? null : _toggle,
               color: color,
-              icon: Icon(
-                  _playing ? Icons.pause_rounded : Icons.play_arrow_rounded)),
+              icon: AnimatedSwitcher(
+                duration: ShadeMotion.duration(context, 180),
+                child: Icon(
+                  _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  key: ValueKey(_playing),
+                ),
+              )),
           Expanded(
-              child: Slider(
-                  value: _position.toDouble(),
-                  max: _duration > 0 ? _duration.toDouble() : 1,
-                  activeColor: color,
-                  onChanged: _duration == 0
-                      ? null
-                      : (value) => setState(() => _position = value.round()),
-                  onChangeEnd: _seek)),
-          Text(_duration == 0 ? 'ГС' : _time(_playing ? _position : _duration),
-              style: TextStyle(color: color)),
+              child: VoiceWaveform(
+                  samples: _waveform.samples,
+                  position: _position.toDouble(),
+                  duration: _duration.toDouble(),
+                  color: color,
+                  onSeek: _ready && _duration > 0 ? _seek : null)),
+          const SizedBox(width: 6),
+          Text(
+            _ready
+                ? '${_time(_position)} / ${_time(_duration)}'
+                : _time(_duration),
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
         ]));
   }
 }

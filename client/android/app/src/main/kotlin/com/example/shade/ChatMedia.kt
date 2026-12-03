@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
-import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
@@ -15,11 +14,16 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.util.LruCache
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 internal class ChatMedia(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
@@ -27,6 +31,12 @@ internal class ChatMedia(private val context: Context) {
     private var recordingFile: ParcelFileDescriptor? = null
     private var player: MediaPlayer? = null
     private var playerId: String? = null
+    private val waveforms = LruCache<String, Map<String, Any>>(96)
+    private val waveformRequests = mutableMapOf<String, MutableList<MethodChannel.Result>>()
+    private val waveformWorker = ThreadPoolExecutor(
+        1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16)
+    ).apply { allowCoreThreadTimeOut(true) }
+    @Volatile private var waveformGeneration = 0
     private var locationCancel: CancellationSignal? = null
     private var locationReply: MethodChannel.Result? = null
 
@@ -49,12 +59,20 @@ internal class ChatMedia(private val context: Context) {
                         }
                     }
                     "voice.status" -> result.success(progress(requireNotNull(call.argument<String>("id"))))
+                    "voice.waveform" -> waveform(
+                        requireNotNull(call.argument<String>("id")),
+                        requireNotNull(call.argument<ByteArray>("bytes")),
+                        result
+                    )
                     "voice.seek" -> {
                         val id = call.argument<String>("id")
-                        if (playerId == id && prepared) player?.let {
-                            it.seekTo((call.argument<Int>("ms") ?: 0).coerceIn(0, it.duration))
+                        val active = player?.takeIf { id == playerId && prepared }
+                        if (active != null) {
+                            val position = (call.argument<Int>("ms") ?: 0).coerceAtLeast(0)
+                            val duration = active.duration
+                            active.seekTo(if (duration > 0) position.coerceAtMost(duration) else position)
                         }
-                        result.success(null)
+                        result.success(active != null)
                     }
                     "voice.release" -> {
                         if (playerId == call.argument<String>("id")) releasePlayer()
@@ -145,17 +163,7 @@ internal class ChatMedia(private val context: Context) {
             active.setAudioAttributes(android.media.AudioAttributes.Builder()
                 .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            active.setDataSource(object : MediaDataSource() {
-                override fun getSize() = bytes.size.toLong()
-                override fun close() {}
-                override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                    if (position < 0 || position >= bytes.size) return -1
-                    val start = position.toInt()
-                    val count = minOf(size, bytes.size - start)
-                    bytes.copyInto(buffer, offset, start, start + count)
-                    return count
-                }
-            })
+            active.setDataSource(VoiceDataSource(bytes))
             // Prepare off the platform thread. The UI polls only the active clip.
             active.setOnPreparedListener {
                 if (player !== active) return@setOnPreparedListener
@@ -178,6 +186,42 @@ internal class ChatMedia(private val context: Context) {
         if (active == null || playerId != id) return emptyMap()
         if (!prepared) return mapOf("loading" to true)
         return mapOf("playing" to active.isPlaying, "position" to active.currentPosition, "duration" to active.duration)
+    }
+
+    private fun waveform(id: String, bytes: ByteArray, result: MethodChannel.Result) {
+        require(bytes.size in 128..(2 * 1024 * 1024))
+        waveforms.get(id)?.let {
+            result.success(it)
+            return
+        }
+        waveformRequests[id]?.let {
+            it.add(result)
+            return
+        }
+        val requests = mutableListOf(result)
+        val generation = waveformGeneration
+        waveformRequests[id] = requests
+        try {
+            waveformWorker.execute {
+                val waveform = try {
+                    if (waveformGeneration == generation) {
+                        AudioWaveform.decode(bytes) { waveformGeneration != generation }
+                    } else null
+                } catch (_: Exception) {
+                    null
+                }
+                main.post {
+                    if (waveformRequests[id] === requests) {
+                        waveformRequests.remove(id)
+                        if (waveform != null) waveforms.put(id, waveform)
+                        requests.forEach { it.success(waveform) }
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            waveformRequests.remove(id)
+            result.success(null)
+        }
     }
 
     private var prepared = false
@@ -230,6 +274,11 @@ internal class ChatMedia(private val context: Context) {
     fun reset() {
         discardRecording()
         releasePlayer()
+        waveformGeneration++
+        waveformWorker.queue.clear()
+        waveformRequests.values.flatten().forEach { it.success(null) }
+        waveformRequests.clear()
+        waveforms.evictAll()
         finishLocation(null)
     }
 }

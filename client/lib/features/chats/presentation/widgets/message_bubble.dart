@@ -1,5 +1,7 @@
-import 'dart:typed_data';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
@@ -25,6 +27,7 @@ class MessageBubble extends StatefulWidget {
   final String? deliveryLabel;
   final String status; // 'sent', 'delivered', 'read'
   final VoidCallback? onLongPress;
+  final ValueChanged<Rect>? onContextMenu;
   final Widget? voicePlayer;
   final String? myReaction;
   final String? peerReaction;
@@ -46,6 +49,7 @@ class MessageBubble extends StatefulWidget {
     this.status = 'sent',
     this.deliveryLabel,
     this.onLongPress,
+    this.onContextMenu,
     this.voicePlayer,
     this.myReaction,
     this.peerReaction,
@@ -61,7 +65,91 @@ class MessageBubble extends StatefulWidget {
 }
 
 class _MessageBubbleState extends State<MessageBubble> {
+  final _bubbleKey = GlobalKey();
+  final _photoKey = GlobalKey();
+  final _photoHeroTag = Object();
   bool _pressed = false;
+
+  EdgeInsets get _bubbleMargin =>
+      EdgeInsets.fromLTRB(12, widget.groupedWithPrevious ? 3 : 10, 12, 0);
+
+  void _openContextMenu() {
+    final callback = widget.onContextMenu;
+    final box = _bubbleKey.currentContext?.findRenderObject();
+    if (callback != null && box is RenderBox && box.hasSize) {
+      final innerRect = _bubbleMargin.deflateRect(Offset.zero & box.size);
+      callback(MatrixUtils.transformRect(box.getTransformTo(null), innerRect));
+    } else {
+      widget.onLongPress?.call();
+    }
+  }
+
+  void _openPhoto(Uint8List bytes, ImageProvider preview) {
+    final box = _photoKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return;
+    final photoSize = box.size;
+    Navigator.of(context).push(PageRouteBuilder<void>(
+      transitionDuration: ShadeMotion.duration(context, 220),
+      reverseTransitionDuration: ShadeMotion.duration(context, 180),
+      pageBuilder: (_, __, ___) => _FullScreenImage(
+        imageData: bytes,
+        preview: preview,
+        photoSize: photoSize,
+        heroTag: _photoHeroTag,
+      ),
+      transitionsBuilder: (_, animation, __, child) =>
+          FadeTransition(opacity: animation, child: child),
+    ));
+  }
+
+  Widget _photoPreview(
+      BuildContext context, BoxConstraints bounds, Uint8List bytes) {
+    final maxWidth = (bounds.maxWidth * .64).clamp(0.0, 440.0);
+    final maxHeight =
+        (MediaQuery.sizeOf(context).height * .6).clamp(1.0, 460.0);
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    final preview = _BoundedPhotoImage(
+      bytes,
+      maxWidth: (maxWidth * pixelRatio).ceil().clamp(1, 1080),
+      maxHeight: (maxHeight * pixelRatio).ceil().clamp(1, 1080),
+    );
+    return HeroMode(
+      enabled: !MediaQuery.disableAnimationsOf(context),
+      child: Hero(
+        tag: _photoHeroTag,
+        child: ClipRRect(
+          key: _photoKey,
+          borderRadius: BorderRadius.circular(14),
+          child: ConstrainedBox(
+            constraints:
+                BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
+            child: Image(
+              image: preview,
+              fit: BoxFit.contain,
+              semanticLabel: 'Открыть фото',
+              frameBuilder: (_, child, frame, __) => frame == null
+                  ? const SizedBox(
+                      width: 144,
+                      height: 108,
+                      child: Center(
+                          child: Icon(Icons.image_outlined,
+                              semanticLabel: 'Загрузка фото')),
+                    )
+                  : GestureDetector(
+                      onTap: () => _openPhoto(bytes, preview), child: child),
+              errorBuilder: (_, __, ___) => const SizedBox(
+                width: 144,
+                height: 108,
+                child: Center(
+                    child: Icon(Icons.broken_image_outlined,
+                        semanticLabel: 'Фото недоступно')),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   void _press(bool value) {
     if (_pressed != value) setState(() => _pressed = value);
@@ -77,12 +165,12 @@ class _MessageBubbleState extends State<MessageBubble> {
       :isImage,
       :imageData,
       :status,
-      :onLongPress,
       :groupedWithPrevious,
       :groupedWithNext,
       :replyText,
       :replySender
     ) = widget;
+    final hasMenu = widget.onContextMenu != null || widget.onLongPress != null;
     final alignment = isMine ? Alignment.centerRight : Alignment.centerLeft;
     const outer = Radius.circular(16);
     const joined = Radius.circular(6);
@@ -115,14 +203,16 @@ class _MessageBubbleState extends State<MessageBubble> {
         ));
 
     return GestureDetector(
-      onTapDown: onLongPress == null ? null : (_) => _press(true),
-      onTapUp: onLongPress == null ? null : (_) => _press(false),
-      onTapCancel: onLongPress == null ? null : () => _press(false),
-      onLongPress: onLongPress,
+      onTapDown: hasMenu ? (_) => _press(true) : null,
+      onTapUp: hasMenu ? (_) => _press(false) : null,
+      onTapCancel: hasMenu ? () => _press(false) : null,
+      onLongPress: hasMenu ? _openContextMenu : null,
+      onSecondaryTap: widget.onContextMenu != null ? _openContextMenu : null,
       child: LayoutBuilder(
-          builder: (context, bounds) => Align(
-                alignment: alignment,
-                child: AnimatedScale(
+          builder: (context, bounds) => _withReactions(
+                context,
+                alignment,
+                AnimatedScale(
                     scale: _pressed && !MediaQuery.disableAnimationsOf(context)
                         ? .985
                         : 1,
@@ -131,15 +221,16 @@ class _MessageBubbleState extends State<MessageBubble> {
                     duration: ShadeMotion.duration(context, 160),
                     curve: Curves.easeOutCubic,
                     child: Container(
+                      key: _bubbleKey,
                       constraints: BoxConstraints(
                         maxWidth: (bounds.maxWidth * .80).clamp(0.0, 560.0),
                       ),
-                      margin: EdgeInsets.fromLTRB(
-                          12, groupedWithPrevious ? 3 : 10, 12, 0),
+                      margin: _bubbleMargin,
                       padding: isImage
                           ? const EdgeInsets.fromLTRB(4, 4, 4, 6)
-                          : const EdgeInsets.symmetric(
-                              horizontal: 11, vertical: 8),
+                          : EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: widget.voicePlayer == null ? 8 : 5),
                       decoration: BoxDecoration(
                         color: isMine
                             ? const Color(0xFFE8E8EA)
@@ -211,47 +302,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                               ),
                             ),
                           if (isImage && imageData != null)
-                            GestureDetector(
-                              onTap: () {
-                                Navigator.of(context).push(
-                                  PageRouteBuilder<void>(
-                                    transitionDuration:
-                                        ShadeMotion.duration(context, 220),
-                                    reverseTransitionDuration:
-                                        ShadeMotion.duration(context, 180),
-                                    pageBuilder: (_, __, ___) =>
-                                        _FullScreenImage(imageData: imageData),
-                                    transitionsBuilder: (_, animation, __,
-                                            child) =>
-                                        FadeTransition(
-                                            opacity: animation, child: child),
-                                  ),
-                                );
-                              },
-                              child: HeroMode(
-                                enabled:
-                                    !MediaQuery.disableAnimationsOf(context),
-                                child: Hero(
-                                    tag: imageData.hashCode,
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(16),
-                                      child: Image.memory(
-                                        imageData,
-                                        fit: BoxFit.cover,
-                                        cacheWidth: 900,
-                                        errorBuilder: (_, __, ___) =>
-                                            const Padding(
-                                                padding: EdgeInsets.all(24),
-                                                child: Icon(Icons
-                                                    .broken_image_outlined)),
-                                        width: (bounds.maxWidth * .64)
-                                            .clamp(0, 440),
-                                        height: (bounds.maxWidth * .70)
-                                            .clamp(0, 460),
-                                      ),
-                                    )),
-                              ),
-                            ),
+                            _photoPreview(context, bounds, imageData),
                           if (isImage && imageData == null)
                             Padding(
                                 padding: EdgeInsets.all(20),
@@ -310,53 +361,51 @@ class _MessageBubbleState extends State<MessageBubble> {
                                   top: 4, right: isImage ? 5 : 0),
                               child: metadata,
                             ),
-                          if (widget.myReaction != null ||
-                              widget.peerReaction != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 5),
-                              child: Wrap(spacing: 4, runSpacing: 4, children: [
-                                for (final emoji in {
-                                  widget.myReaction,
-                                  widget.peerReaction
-                                }.whereType<String>())
-                                  DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: isMine
-                                          ? Colors.black.withValues(alpha: .08)
-                                          : context.shadeColor(
-                                              ShadeColors.greyBorder),
-                                      border: widget.myReaction == emoji
-                                          ? Border.all(
-                                              color: isMine
-                                                  ? Colors.black38
-                                                  : context.shadeColor(
-                                                      ShadeColors.textMuted))
-                                          : null,
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 6, vertical: 2),
-                                      child: Text(
-                                          widget.myReaction ==
-                                                  widget.peerReaction
-                                              ? '$emoji 2'
-                                              : emoji,
-                                          style: TextStyle(
-                                              fontSize: 13,
-                                              color: isMine
-                                                  ? Colors.black87
-                                                  : context.shadeColor(
-                                                      ShadeColors
-                                                          .textPrimary))),
-                                    ),
-                                  ),
-                              ]),
-                            ),
                         ],
                       ),
                     )),
               )),
+    );
+  }
+
+  Widget _withReactions(
+      BuildContext context, Alignment alignment, Widget bubble) {
+    final mine = widget.myReaction;
+    final peer = widget.peerReaction;
+    final emojis = {mine, peer}.whereType<String>();
+    return Align(
+      alignment: alignment,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment:
+            widget.isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          bubble,
+          AnimatedSize(
+            duration: ShadeMotion.duration(context, 180),
+            curve: Curves.easeOutCubic,
+            alignment: widget.isMine ? Alignment.topRight : Alignment.topLeft,
+            child: emojis.isEmpty
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 3, 12, 0),
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        for (final emoji in emojis)
+                          _ReactionChip(
+                            key: ValueKey((emoji, mine == emoji, mine == peer)),
+                            emoji: emoji,
+                            selected: mine == emoji,
+                            shared: mine == peer,
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -403,10 +452,98 @@ class _MessageBubbleState extends State<MessageBubble> {
   }
 }
 
+class _ReactionChip extends StatelessWidget {
+  const _ReactionChip({
+    super.key,
+    required this.emoji,
+    required this.selected,
+    required this.shared,
+  });
+
+  final String emoji;
+  final bool selected;
+  final bool shared;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+        tween: Tween(begin: .82, end: 1),
+        duration: ShadeMotion.duration(context, 240),
+        curve: Curves.easeOutBack,
+        builder: (_, scale, child) =>
+            Transform.scale(scale: scale, child: child),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: context.shadeColor(
+                selected ? ShadeColors.greyBorder : ShadeColors.incomingBubble),
+            border: Border.all(
+                color: context.shadeColor(
+                    selected ? ShadeColors.textMuted : ShadeColors.greyBorder)),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 31, minHeight: 23),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Text(
+                shared ? '$emoji 2' : emoji,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.15,
+                  color: context.shadeColor(ShadeColors.textPrimary),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class _BoundedPhotoImage extends MemoryImage {
+  const _BoundedPhotoImage(super.bytes,
+      {required this.maxWidth, required this.maxHeight});
+
+  final int maxWidth;
+  final int maxHeight;
+
+  @override
+  ImageStreamCompleter loadImage(
+          MemoryImage key, ImageDecoderCallback decode) =>
+      super.loadImage(
+          key,
+          (buffer, {getTargetSize}) =>
+              decode(buffer, getTargetSize: (width, height) {
+                final scale = math.min(
+                    1.0, math.min(maxWidth / width, maxHeight / height));
+                return ui.TargetImageSize(
+                  width: math.max(1, (width * scale).round()),
+                  height: math.max(1, (height * scale).round()),
+                );
+              }));
+
+  @override
+  bool operator ==(Object other) =>
+      other is _BoundedPhotoImage &&
+      super == other &&
+      maxWidth == other.maxWidth &&
+      maxHeight == other.maxHeight;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, maxWidth, maxHeight);
+}
+
 class _FullScreenImage extends StatelessWidget {
   final Uint8List imageData;
+  final ImageProvider preview;
+  final Size photoSize;
+  final Object heroTag;
 
-  const _FullScreenImage({required this.imageData});
+  const _FullScreenImage({
+    required this.imageData,
+    required this.preview,
+    required this.photoSize,
+    required this.heroTag,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -418,25 +555,47 @@ class _FullScreenImage extends StatelessWidget {
           color: Colors.black,
           child: Stack(
             children: [
-              // Photo
-              Center(
-                child: InteractiveViewer(
-                  minScale: 0.5,
-                  maxScale: 4.0,
-                  child: HeroMode(
-                      enabled: !MediaQuery.disableAnimationsOf(context),
-                      child: Hero(
-                        tag: imageData.hashCode,
-                        child: SizedBox(
-                          width: MediaQuery.of(context).size.width,
-                          height: MediaQuery.of(context).size.height,
-                          child: Image.memory(
-                            imageData,
-                            fit: BoxFit.contain,
+              Positioned.fill(
+                child: LayoutBuilder(builder: (context, bounds) {
+                  final fitted =
+                      applyBoxFit(BoxFit.contain, photoSize, bounds.biggest)
+                          .destination;
+                  final thumbnail = Image(image: preview, fit: BoxFit.contain);
+                  return InteractiveViewer(
+                    minScale: .5,
+                    maxScale: 4,
+                    child: Center(
+                      child: HeroMode(
+                        enabled: !MediaQuery.disableAnimationsOf(context),
+                        child: Hero(
+                          tag: heroTag,
+                          flightShuttleBuilder: (_, animation, __, ___, ____) =>
+                              AnimatedBuilder(
+                            animation: animation,
+                            child: thumbnail,
+                            builder: (_, child) => ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                  14 * (1 - animation.value)),
+                              child: child,
+                            ),
+                          ),
+                          child: SizedBox.fromSize(
+                            size: fitted,
+                            child: Image(
+                              image: _BoundedPhotoImage(imageData,
+                                  maxWidth: 2048, maxHeight: 2048),
+                              fit: BoxFit.contain,
+                              semanticLabel: 'Фото',
+                              frameBuilder: (_, child, frame, __) =>
+                                  frame == null ? thumbnail : child,
+                              errorBuilder: (_, __, ___) => thumbnail,
+                            ),
                           ),
                         ),
-                      )),
-                ),
+                      ),
+                    ),
+                  );
+                }),
               ),
               // Top bar with close + download
               Positioned(

@@ -21,7 +21,7 @@ import 'package:shade/features/chats/presentation/widgets/message_bubble.dart';
 import 'package:shade/features/chats/presentation/widgets/message_input.dart';
 import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 
-import 'package:shade/features/chats/presentation/widgets/chat_reactions.dart';
+import 'package:shade/features/chats/presentation/widgets/chat_message_menu.dart';
 import 'package:shade/features/chats/presentation/widgets/chat_location_map.dart';
 import 'package:shade/features/chats/presentation/widgets/native_chat_media.dart';
 import 'package:shade/features/chats/presentation/widgets/conversation_title.dart';
@@ -318,6 +318,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                           voicePlayer:
                               !retracted && msg.isVoice && msg.imageData != null
                                   ? NativeVoicePlayer(
+                                      key: ValueKey(msg.reactionRef),
                                       id: msg.reactionRef,
                                       bytes: msg.imageData!,
                                       mine: msg.mine)
@@ -332,8 +333,8 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                           groupedWithPrevious:
                               previous != null && grouped(previous, msg),
                           groupedWithNext: next != null && grouped(msg, next),
-                          onLongPress: () =>
-                              _messageMenu(context, msg, notifier, retracted),
+                          onContextMenu: (anchor) => _messageMenu(
+                              this.context, anchor, msg, notifier, retracted),
                           replyText:
                               reply == null ? null : reply['text'] as String?,
                           replySender: reply == null
@@ -362,78 +363,52 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
     ]);
   }
 
-  void _messageMenu(BuildContext context, V2MessageView msg,
+  void _messageMenu(BuildContext context, Rect anchor, V2MessageView msg,
       V2ConversationNotifier notifier, bool retracted) {
-    ShadeMotion.selection(context);
-    final canRetract = msg.mine &&
-        !retracted &&
-        msg.status != 'queued' &&
-        msg.status != 'blocked';
-    showModalBottomSheet<void>(
-      context: context,
-      sheetAnimationStyle: ShadeMotion.sheet(context),
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-          child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (!retracted &&
-            msg.status != 'queued' &&
-            msg.status != 'blocked' &&
-            !msg.mediaPending)
-          ChatReactionPicker(
-              selected: msg.myReaction,
-              onPick: (emoji) async {
-                Navigator.pop(ctx);
-                try {
-                  await notifier.react(msg, emoji);
-                } catch (_) {
-                  if (context.mounted)
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        content: Text('Не удалось отправить реакцию')));
-                }
-              }),
+    final available =
+        !retracted && msg.status != 'queued' && msg.status != 'blocked';
+
+    Future<void> run(Future<void> Function() action, String error) async {
+      if (!context.mounted) return;
+      try {
+        await action();
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(error)));
+        }
+      }
+    }
+
+    showChatMessageMenu(
+      context,
+      anchor: anchor,
+      reaction: msg.myReaction,
+      onReaction: available && !msg.mediaPending
+          ? (emoji) => run(
+              () => notifier.react(msg, emoji), 'Не удалось отправить реакцию')
+          : null,
+      actions: [
         if (!retracted)
-          ListTile(
-              leading: Icon(Icons.reply_rounded,
-                  color: context.shadeColor(ShadeColors.cyan)),
-              title: const Text('Ответить'),
+          ChatMessageAction(
+              label: 'Ответить',
+              icon: Icons.reply_rounded,
               onTap: () {
-                Navigator.pop(ctx);
-                notifier.setReply(msg);
+                if (context.mounted) notifier.setReply(msg);
               }),
-        ListTile(
-            leading: Icon(Icons.delete_outline_rounded,
-                color: context.shadeColor(ShadeColors.textSecondary)),
-            title: const Text('Удалить у себя'),
-            onTap: () async {
-              Navigator.pop(ctx);
-              try {
-                await notifier.deleteLocal(msg.ref);
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Не удалось удалить: $e')));
-                }
-              }
-            }),
-        if (canRetract)
-          ListTile(
-              leading: const Icon(Icons.delete_forever_rounded,
-                  color: Color(0xFFEF4444)),
-              title: const Text('Отозвать у всех',
-                  style: TextStyle(color: Color(0xFFEF4444))),
-              onTap: () async {
-                Navigator.pop(ctx);
-                try {
-                  await notifier.retract(msg.ref);
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Не удалось отозвать: $e')));
-                  }
-                }
-              }),
-      ]))),
+        ChatMessageAction(
+            label: 'Удалить у себя',
+            icon: Icons.delete_outline_rounded,
+            onTap: () => run(() => notifier.deleteLocal(msg.ref),
+                'Не удалось удалить сообщение')),
+        if (msg.mine && available)
+          ChatMessageAction(
+              label: 'Отозвать у всех',
+              icon: Icons.delete_forever_rounded,
+              destructive: true,
+              onTap: () => run(() => notifier.retract(msg.ref),
+                  'Не удалось отозвать сообщение')),
+      ],
     );
   }
 }
