@@ -137,6 +137,15 @@ class _MessageInputState extends State<MessageInput> {
                           subtitle: const Text('Выбрать с устройства'),
                           trailing: const Icon(Icons.chevron_right_rounded),
                           onTap: () => Navigator.pop(ctx, ImageSource.gallery)),
+                      if (widget.onVoiceRecord != null && _hasText)
+                        ListTile(
+                          leading: const Icon(Icons.mic_none_rounded),
+                          title: const Text('Голосовое сообщение'),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            widget.onVoiceRecord?.call();
+                          },
+                        ),
                       if (widget.onShareLocation != null)
                         ListTile(
                           leading: const Icon(Icons.location_on_outlined),
@@ -191,104 +200,107 @@ class _MessageInputState extends State<MessageInput> {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-        decoration: BoxDecoration(
-            color: context.shadeColor(ShadeColors.black),
-            border: Border(top: BorderSide(color: Color(0xFF29292D)))),
-        child: SafeArea(
-            top: false,
-            child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 10, 14, 10),
+    final active = _hasText && !_sending && !_picking;
+    return ColoredBox(
+      color: context.shadeColor(ShadeColors.black),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 5, 8, 6),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            if (widget.onImageSelected != null)
+              IconButton(
+                tooltip: 'Прикрепить фото',
+                constraints:
+                    const BoxConstraints.tightFor(width: 48, height: 48),
+                onPressed: _picking || _sending ? null : _pickImage,
+                icon: const Icon(Icons.add_rounded, size: 25),
+              ),
+            Expanded(
+              child: AnimatedContainer(
+                duration: ShadeMotion.duration(context, 160),
+                constraints: const BoxConstraints(minHeight: 46),
+                decoration: BoxDecoration(
+                  color: context.shadeColor(ShadeColors.surfaceCard),
+                  borderRadius: BorderRadius.circular(23),
+                  border: Border.all(
+                      color: context.shadeColor(_focusNode.hasFocus
+                          ? const Color(0xFF626267)
+                          : ShadeColors.greyBorder)),
+                ),
                 child:
                     Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  if (widget.onImageSelected != null)
-                    Padding(
-                        padding: const EdgeInsets.only(bottom: 3, right: 4),
-                        child: IconButton(
-                            tooltip: 'Прикрепить фото',
-                            onPressed: _picking || _sending ? null : _pickImage,
-                            icon: Icon(Icons.add_rounded,
-                                color: context
-                                    .shadeColor(ShadeColors.textSecondary),
-                                size: 26))),
-                  if (widget.onVoiceRecord != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3, right: 4),
-                      child: IconButton(
-                        tooltip: 'Голосовое сообщение',
-                        onPressed:
-                            _picking || _sending ? null : widget.onVoiceRecord,
-                        icon: const Icon(Icons.mic_none_rounded),
+                  Expanded(
+                      child: TextField(
+                    key: const Key('message-field'),
+                    controller: _controller,
+                    focusNode: _focusNode,
+                    maxLines: widget.maxLines,
+                    minLines: 1,
+                    keyboardType: TextInputType.multiline,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.newline,
+                    style: TextStyle(
+                        color: context.shadeColor(ShadeColors.textPrimary),
+                        fontSize: 16,
+                        height: 1.3),
+                    decoration: const InputDecoration(
+                      hintText: 'Сообщение',
+                      filled: false,
+                      isDense: true,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: EdgeInsets.fromLTRB(15, 12, 6, 12),
+                    ),
+                    onSubmitted: (_) => _handleSend(),
+                  )),
+                  if (widget.onVoiceRecord != null && !_hasText)
+                    IconButton(
+                      constraints:
+                          const BoxConstraints.tightFor(width: 46, height: 46),
+                      tooltip: 'Голосовое сообщение',
+                      onPressed:
+                          _picking || _sending ? null : widget.onVoiceRecord,
+                      icon: const Icon(Icons.mic_none_rounded, size: 21),
+                    )
+                  else
+                    IconButton(
+                      key: const Key('send-message'),
+                      tooltip: 'Отправить',
+                      constraints:
+                          const BoxConstraints.tightFor(width: 46, height: 46),
+                      padding: const EdgeInsets.all(6),
+                      onPressed: active ? _handleSend : null,
+                      icon: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: context.shadeColor(active
+                              ? ShadeColors.textPrimary
+                              : ShadeColors.surfaceElevated),
+                        ),
+                        child: SizedBox.square(
+                            dimension: 32,
+                            child: Center(
+                              child: _sending || _picking
+                                  ? const SizedBox.square(
+                                      dimension: 16,
+                                      child:
+                                          ShadeLoadingIndicator(strokeWidth: 2))
+                                  : Icon(Icons.arrow_upward_rounded,
+                                      size: 20,
+                                      color: context.shadeColor(active
+                                          ? ShadeColors.black
+                                          : ShadeColors.textMuted)),
+                            )),
                       ),
                     ),
-                  Expanded(
-                      child: AnimatedContainer(
-                          duration: ShadeMotion.duration(context, 160),
-                          decoration: BoxDecoration(
-                              color:
-                                  context.shadeColor(ShadeColors.surfaceCard),
-                              borderRadius: BorderRadius.circular(22),
-                              border: Border.all(
-                                  color: _focusNode.hasFocus
-                                      ? context
-                                          .shadeColor(const Color(0xFF626267))
-                                      : context
-                                          .shadeColor(ShadeColors.greyBorder))),
-                          child: TextField(
-                              key: const Key('message-field'),
-                              controller: _controller,
-                              focusNode: _focusNode,
-                              maxLines: widget.maxLines,
-                              keyboardType: TextInputType.multiline,
-                              minLines: 1,
-                              textCapitalization: TextCapitalization.sentences,
-                              textInputAction: TextInputAction.newline,
-                              style: TextStyle(
-                                  color: context
-                                      .shadeColor(ShadeColors.textPrimary),
-                                  fontSize: 16,
-                                  height: 1.45),
-                              decoration: const InputDecoration(
-                                  hintText: 'Сообщение',
-                                  filled: false,
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  contentPadding: EdgeInsets.symmetric(
-                                      horizontal: 17, vertical: 13)),
-                              onSubmitted: (_) => _handleSend()))),
-                  const SizedBox(width: 9),
-                  Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
-                      child: AnimatedContainer(
-                          duration: ShadeMotion.duration(context, 160),
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                              color: _hasText
-                                  ? context.shadeColor(ShadeColors.textPrimary)
-                                  : context
-                                      .shadeColor(ShadeColors.surfaceElevated),
-                              borderRadius: BorderRadius.circular(17)),
-                          child: IconButton(
-                              key: const Key('send-message'),
-                              tooltip: 'Отправить',
-                              onPressed: _hasText && !_sending && !_picking
-                                  ? _handleSend
-                                  : null,
-                              icon: _sending || _picking
-                                  ? const SizedBox.square(
-                                      dimension: 19,
-                                      child: ShadeLoadingIndicator(
-                                          strokeWidth: 2,
-                                          color: Color(0xFF8E8E93)))
-                                  : Icon(Icons.arrow_upward_rounded,
-                                      size: 24,
-                                      color: _hasText
-                                          ? context
-                                              .shadeColor(ShadeColors.black)
-                                          : context.shadeColor(
-                                              ShadeColors.textMuted))))),
-                ]))));
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 }

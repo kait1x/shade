@@ -730,6 +730,100 @@ void main() {
     expect(find.text('Ваши личные заметки'), findsOneWidget);
   });
 
+  for (final width in [320.0, 390.0, 600.0]) {
+    testWidgets('компоновка переписки и клавиатуры при ширине $width dp', (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.physicalSize = Size(width, 844);
+      addTearDown(view.resetPhysicalSize);
+      addTearDown(view.resetDevicePixelRatio);
+      addTearDown(view.resetViewInsets);
+      tester.platformDispatcher.textScaleFactorTestValue = width == 320 ? 1.5 : 1;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final bytes = (await rootBundle.load('assets/stickers/flowers.png')).buffer.asUint8List();
+      final sync = FakeSync();
+      const long = 'Давай встретимся у входа. На месте решим, куда пойти дальше.';
+      final start = DateTime(2026, 12, 3, 14, 30);
+      V2MessageView message(int index, String text, {bool mine = false, bool photo = false}) =>
+          V2MessageView(ref: 'layout-$index', peer: 'nastik', mine: mine,
+              text: text, createdAt: start.add(Duration(minutes: index)).millisecondsSinceEpoch,
+              isImage: photo, imageData: photo ? bytes : null, status: mine ? 'read' : 'received');
+      sync.conversations['nastik'] = [
+        message(0, 'Привет!'), message(1, 'Посмотри, что нашла'),
+        message(2, '', photo: true), message(3, long, mine: true),
+        message(4, 'До встречи!', mine: true), message(5, 'Договорились'),
+      ];
+      final capturePath = Platform.environment['SHADE_CHAT_CAPTURE'];
+      final capture = capturePath != null && width == 390;
+      if (capture) {
+        await tester.runAsync(() async {
+          await (FontLoader('Roboto')
+                ..addFont(rootBundle.load('fonts/Roboto/Roboto-Regular.ttf'))
+                ..addFont(rootBundle.load('fonts/Roboto/Roboto-Bold.ttf'))).load();
+          await (FontLoader('MaterialIcons')
+                ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
+        });
+      }
+      const boundary = Key('conversation-capture');
+      await tester.pumpWidget(_wrap(sync, const RepaintBoundary(key: boundary, child: V2ChatScreen(peer: 'nastik'))));
+      await tester.pumpAndSettle();
+      expect(find.text('Личная переписка'), findsNothing);
+      final field = find.byKey(const Key('message-field'));
+      if (width != 320) {
+        expect(tester.getSize(field).height, inInclusiveRange(44, 48));
+      }
+      Finder row(int index) => find.byKey(ValueKey('layout-$index'));
+      Rect surface(int index) => tester.getRect(find.descendant(
+        of: row(index), matching: find.byWidgetPredicate((w) =>
+            w is DecoratedBox && w.decoration is BoxDecoration &&
+            [const Color(0xFFE8E8EA), ShadeColors.incomingBubble].contains((w.decoration as BoxDecoration).color)),
+      ));
+      final longBody = tester.getRect(find.text(long));
+      final longTime = tester.getRect(find.descendant(of: row(3), matching: find.text('14:33')));
+      final receipt = tester.getRect(find.descendant(of: row(3), matching: find.byIcon(Icons.done_all_rounded)));
+      expect(longBody.overlaps(longTime), isFalse);
+      expect(longBody.overlaps(receipt), isFalse);
+      expect(surface(3).contains(receipt.center), isTrue);
+      expect(surface(3).right - receipt.right, closeTo(11, 1));
+      expect(surface(3).width, lessThanOrEqualTo(width * .8 + .1));
+      expect(surface(4).top - surface(3).bottom, closeTo(3, .1));
+      expect(surface(5).top - surface(4).bottom, closeTo(10, .1));
+      expect(surface(5).left, closeTo(12, .1));
+      expect(surface(4).right, closeTo(width - 12, .1));
+      expect(find.descendant(of: row(2), matching: find.byType(Image)), findsOneWidget);
+      final photo = find.descendant(of: row(2), matching: find.byType(Image));
+      await tester.runAsync(() => precacheImage(tester.widget<Image>(photo).image, tester.element(photo)));
+      await tester.pump();
+      expect(tester.widget<RawImage>(find.descendant(of: photo, matching: find.byType(RawImage))).image, isNotNull);
+      if (capture) {
+        final render = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundary));
+        await tester.runAsync(() async {
+          final image = await render.toImage(pixelRatio: 2);
+          try {
+            final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+            await File(capturePath).writeAsBytes(png.buffer.asUint8List());
+          } finally {
+            image.dispose();
+          }
+        });
+      }
+
+      await tester.tap(field);
+      view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.enterText(field, 'Первая строка\nВторая строка');
+      await tester.pumpAndSettle();
+      final send = find.byKey(const Key('send-message'));
+      expect(send.hitTestable(), findsOneWidget);
+      expect(tester.getRect(send).bottom, lessThanOrEqualTo(544));
+      expect(tester.getRect(row(5)).bottom, lessThanOrEqualTo(tester.getRect(field).top));
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(sync.sent.single, 'Первая строка\nВторая строка');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('диалог: история, статусы, отправка, reply, typing/presence',
       (tester) async {
     final sync = FakeSync();

@@ -7,6 +7,10 @@ import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 
+bool groupChatMessages(DateTime a, DateTime b) =>
+    DateUtils.isSameDay(a, b) &&
+    a.difference(b).abs() < const Duration(minutes: 5);
+
 /// Grouped, flat bubbles with independent delivery semantics.
 class MessageBubble extends StatefulWidget {
   final String text;
@@ -74,7 +78,34 @@ class _MessageBubbleState extends State<MessageBubble> {
       :replySender
     ) = widget;
     final alignment = isMine ? Alignment.centerRight : Alignment.centerLeft;
-    final tail = groupedWithNext ? 16.0 : 5.0;
+    const outer = Radius.circular(16);
+    const joined = Radius.circular(6);
+    final plainText =
+        !isImage && widget.voicePlayer == null && widget.onOpenLocation == null;
+    final metadata = Semantics(
+        label: isMine ? _statusLabel : null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _formatTimestamp(timestamp),
+              style: TextStyle(
+                fontSize: 11,
+                color: isMine
+                    ? Colors.black54
+                    : context.shadeColor(ShadeColors.textSecondary),
+              ),
+            ),
+            if (isMine) ...[
+              const SizedBox(width: 4),
+              ExcludeSemantics(
+                  child: AnimatedSwitcher(
+                      duration: ShadeMotion.duration(context, 160),
+                      child: KeyedSubtree(
+                          key: ValueKey(status), child: _buildStatusIcon()))),
+            ],
+          ],
+        ));
 
     return GestureDetector(
       onTapDown: onLongPress == null ? null : (_) => _press(true),
@@ -94,29 +125,28 @@ class _MessageBubbleState extends State<MessageBubble> {
                     curve: Curves.easeOutCubic,
                     child: Container(
                       constraints: BoxConstraints(
-                        maxWidth: (bounds.maxWidth * 0.84).clamp(0.0, 560.0),
+                        maxWidth: (bounds.maxWidth * .80).clamp(0.0, 560.0),
                       ),
                       margin: EdgeInsets.fromLTRB(
-                          16, groupedWithPrevious ? 2 : 9, 16, 2),
+                          12, groupedWithPrevious ? 3 : 10, 12, 0),
                       padding: isImage
-                          ? const EdgeInsets.all(4)
-                          : const EdgeInsets.fromLTRB(14, 10, 11, 7),
+                          ? const EdgeInsets.fromLTRB(4, 4, 4, 6)
+                          : const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 8),
                       decoration: BoxDecoration(
                         color: isMine
-                            ? const Color(0xFFE9E9ED)
-                            : context.shadeColor(const Color(0xFF171719)),
+                            ? const Color(0xFFE8E8EA)
+                            : context.shadeColor(ShadeColors.incomingBubble),
                         borderRadius: BorderRadius.only(
-                            topLeft: Radius.circular(
-                                !isMine && groupedWithPrevious ? 8 : 19),
-                            topRight: Radius.circular(
-                                isMine && groupedWithPrevious ? 8 : 19),
-                            bottomLeft: Radius.circular(isMine ? 19 : tail),
-                            bottomRight: Radius.circular(isMine ? tail : 19)),
-                        border: isMine
-                            ? null
-                            : Border.all(
-                                color:
-                                    context.shadeColor(ShadeColors.greyBorder)),
+                          topLeft:
+                              !isMine && groupedWithPrevious ? joined : outer,
+                          bottomLeft:
+                              !isMine && groupedWithNext ? joined : outer,
+                          topRight:
+                              isMine && groupedWithPrevious ? joined : outer,
+                          bottomRight:
+                              isMine && groupedWithNext ? joined : outer,
+                        ),
                       ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -218,9 +248,15 @@ class _MessageBubbleState extends State<MessageBubble> {
                           if (isImage && imageData == null)
                             Padding(
                                 padding: EdgeInsets.all(20),
-                                child: Text(widget.imageLoading
-                                    ? 'Загрузка фото…'
-                                    : 'Фото недоступно')),
+                                child: Text(
+                                    widget.imageLoading
+                                        ? 'Загрузка фото…'
+                                        : 'Фото недоступно',
+                                    style: TextStyle(
+                                        color: isMine
+                                            ? Colors.black87
+                                            : context.shadeColor(
+                                                ShadeColors.textPrimary)))),
                           if (widget.voicePlayer != null) widget.voicePlayer!,
                           if (widget.onOpenLocation != null) ...[
                             _LocationPreview(text: text),
@@ -236,51 +272,34 @@ class _MessageBubbleState extends State<MessageBubble> {
                               label: const Text('Открыть карту'),
                             ),
                           ],
-                          if (!isImage &&
-                              widget.voicePlayer == null &&
-                              widget.onOpenLocation == null) ...[
-                            Text(
-                              isEncrypted
-                                  ? text
-                                  : 'Не удалось расшифровать сообщение',
-                              style: TextStyle(
-                                color: isMine
-                                    ? Colors.black
-                                    : context
-                                        .shadeColor(ShadeColors.textPrimary),
-                                fontSize: 16,
-                                height: 1.38,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 4),
-                          Semantics(
-                              label: isMine ? _statusLabel : null,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    _formatTimestamp(timestamp),
+                          if (plainText)
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 2,
+                              alignment: WrapAlignment.end,
+                              crossAxisAlignment: WrapCrossAlignment.end,
+                              children: [
+                                Text(
+                                    isEncrypted
+                                        ? text
+                                        : 'Не удалось расшифровать сообщение',
                                     style: TextStyle(
-                                      fontSize: 11,
                                       color: isMine
-                                          ? Colors.black54
+                                          ? const Color(0xFF171719)
                                           : context.shadeColor(
-                                              ShadeColors.textSecondary),
-                                    ),
-                                  ),
-                                  if (isMine) ...[
-                                    const SizedBox(width: 4),
-                                    ExcludeSemantics(
-                                        child: AnimatedSwitcher(
-                                            duration: ShadeMotion.duration(
-                                                context, 160),
-                                            child: KeyedSubtree(
-                                                key: ValueKey(status),
-                                                child: _buildStatusIcon()))),
-                                  ],
-                                ],
-                              )),
+                                              ShadeColors.textPrimary),
+                                      fontSize: 16,
+                                      height: 1.28,
+                                    )),
+                                metadata,
+                              ],
+                            )
+                          else
+                            Padding(
+                              padding: EdgeInsets.only(
+                                  top: 4, right: isImage ? 5 : 0),
+                              child: metadata,
+                            ),
                         ],
                       ),
                     )),

@@ -290,7 +290,7 @@ void main() {
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
     expect(find.text('Ключ не сверен'), findsOneWidget);
-    await tester.tap(find.text('Личная переписка'));
+    await tester.tap(find.byKey(const Key('conversation-profile')));
     await tester.pumpAndSettle();
     expect(find.text('Профиль собеседника'), findsOneWidget);
     expect(find.text('Ключ не сверен'), findsOneWidget);
@@ -311,7 +311,7 @@ void main() {
     ]));
     await tester.pumpAndSettle();
     expect(find.text('Ключ не сверен'), findsNothing);
-    await tester.tap(find.text('Личная переписка'));
+    await tester.tap(find.byKey(const Key('conversation-profile')));
     await tester.pumpAndSettle();
     expect(find.text('Ключ собеседника проверен'), findsOneWidget);
     expect(find.text('Ключ не сверен'), findsNothing);

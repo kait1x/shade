@@ -21,6 +21,8 @@ import 'package:shade/features/chats/presentation/widgets/message_bubble.dart';
 import 'package:shade/features/chats/presentation/widgets/message_input.dart';
 import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 
+import 'package:shade/features/chats/presentation/widgets/conversation_title.dart';
+
 import 'v2_social.dart';
 import 'v2_providers.dart';
 
@@ -107,70 +109,38 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
         ? 'Ваши личные заметки'
         : state.peerOnline == true
             ? 'в сети'
-            : 'Личная переписка';
+            : null;
 
     return Scaffold(
       backgroundColor: context.shadeColor(ShadeColors.black),
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
         toolbarHeight:
-            68 + max(0, MediaQuery.textScalerOf(context).scale(16) - 16) * 2,
-        shape: const Border(bottom: BorderSide(color: Color(0xFF1C1C1F))),
+            56 + max(0, MediaQuery.textScalerOf(context).scale(16) - 16) * 2,
+        shape: Border(
+            bottom: BorderSide(
+                color: context.shadeColor(ShadeColors.greyBorder), width: .5)),
         leading: const BackButton(),
         leadingWidth: 48,
         titleSpacing: 0,
-        title: Row(children: [
-          AvatarView(
+        title: ConversationTitle(
+          avatar: AvatarView(
               image: profile?.image,
               frame: profile?.frame ?? AvatarFrame.none,
               name: peer,
               size: 40,
-              saved: isSelf,
-              online: !isSelf && state.peerOnline == true),
-          const SizedBox(width: 12),
-          Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(
-                    isSelf
-                        ? 'Избранное'
-                        : (profile?.name.isNotEmpty == true
-                            ? profile!.name
-                            : '@$peer'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                AnimatedSwitcher(
-                    duration: ShadeMotion.duration(context, 160),
-                    child: Text(subtitle,
-                        key: ValueKey(subtitle),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: !isSelf && state.peerOnline == true
-                                ? context.shadeColor(ShadeColors.greenAccent)
-                                : context
-                                    .shadeColor(ShadeColors.textSecondary)))),
-              ])),
-        ]),
-        actions: [
-          if (!isSelf && ref.watch(v2SocialProvider) != null)
-            IconButton(
-                tooltip: 'Профиль собеседника',
-                icon: const Icon(Icons.person_outline),
-                onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                        builder: (_) => PeerProfile(peer)))),
-          IconButton(
-              tooltip: 'Обновить переписку',
-              icon: const Icon(Icons.refresh_rounded, size: 22),
-              onPressed: notifier.refresh),
-          const SizedBox(width: 8),
-        ],
+              saved: isSelf),
+          name: isSelf
+              ? 'Избранное'
+              : profile?.name.isNotEmpty == true
+                  ? profile!.name
+                  : '@$peer',
+          status: subtitle,
+          onOpenProfile: !isSelf && ref.watch(v2SocialProvider) != null
+              ? () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => PeerProfile(peer)))
+              : null,
+        ),
       ),
       body: Column(children: [
         Expanded(
@@ -196,6 +166,11 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
         if (state.replyTo != null)
           _replyPreview(context, state, notifier, peer, account),
         MessageInput(
+            maxLines: MediaQuery.sizeOf(context).height -
+                        MediaQuery.viewInsetsOf(context).bottom <
+                    600
+                ? 3
+                : 5,
             onSend: notifier.send,
             onImageSelected: notifier.sendImage,
             onTyping: notifier.notifyTyping),
@@ -273,15 +248,10 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                       'Слова, фотографии, важные моменты.\nВсё начинается с одного сообщения.')));
     }
 
-    bool grouped(V2MessageView a, V2MessageView b) {
-      final at = DateTime.fromMillisecondsSinceEpoch(a.createdAt);
-      final bt = DateTime.fromMillisecondsSinceEpoch(b.createdAt);
-      return a.mine == b.mine &&
-          at.year == bt.year &&
-          at.month == bt.month &&
-          at.day == bt.day &&
-          bt.difference(at).inMinutes.abs() < 5;
-    }
+    bool grouped(V2MessageView a, V2MessageView b) =>
+        a.mine == b.mine &&
+        groupChatMessages(DateTime.fromMillisecondsSinceEpoch(a.createdAt),
+            DateTime.fromMillisecondsSinceEpoch(b.createdAt));
 
     return Stack(children: [
       ListView.builder(
@@ -335,6 +305,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                           isEncrypted: true,
                           isImage: msg.isImage,
                           imageData: msg.imageData,
+                          imageLoading: msg.mediaPending,
                           status: retracted ? 'sent' : msg.status,
                           deliveryLabel: msg.statusLabel,
                           groupedWithPrevious:

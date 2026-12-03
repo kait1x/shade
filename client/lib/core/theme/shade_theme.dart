@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ShadeColors {
   static const Color black = Color(0xFF000000);
   static const Color surfaceDark = Color(0xFF0B0B0D);
+  static const Color incomingBubble = Color(0xFF1B1B1D);
   static const Color surfaceCard = Color(0xFF111113);
   static const Color surfaceElevated = Color(0xFF1C1C1F);
   static const Color greyBorder = Color(0xFF29292D);
@@ -32,6 +33,7 @@ extension ShadeThemeColors on BuildContext {
 Color _lightTone(Color dark) => switch (dark) {
       ShadeColors.black => Colors.white,
       ShadeColors.surfaceDark => const Color(0xFFF7F7F8),
+      ShadeColors.incomingBubble => const Color(0xFFF0F2F4),
       ShadeColors.surfaceCard => const Color(0xFFF3F4F5),
       ShadeColors.surfaceElevated => const Color(0xFFE8EAEC),
       ShadeColors.greyBorder => const Color(0xFFD5D8DD),

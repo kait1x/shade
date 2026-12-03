@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' as ui;
+import 'package:shade/features/chats/presentation/widgets/conversation_title.dart';
 import 'package:flutter/material.dart';
 import '../../feed/shade_feed.dart';
 import 'package:flutter/services.dart';
@@ -526,12 +526,12 @@ class _ChatsState extends State<_Chats> {
   }
 }
 
-String _statusLine(AlphaController c, String peer) {
+String? _statusLine(AlphaController c, String peer) {
   final p = c.presence[peer];
   if (p is Map && p['online'] == true) return 'В сети';
   final lastSeen = (p is Map ? p['lastSeen'] as num? : null)?.toInt() ?? 0;
   if (lastSeen > 0) return _lastSeenLine(lastSeen);
-  return 'Личная переписка';
+  return null;
 }
 
 // Last-seen wording mirrors UserStatus.displayText (connection_service.dart).
@@ -833,7 +833,7 @@ class _ConversationState extends State<_Conversation>
     }
     return Column(children: [
       Container(
-          padding: const EdgeInsets.fromLTRB(8, 10, 12, 10),
+          padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
           decoration: BoxDecoration(
               border: Border(
                   bottom: BorderSide(
@@ -844,35 +844,12 @@ class _ConversationState extends State<_Conversation>
                 tooltip: 'Назад к чатам',
                 onPressed: widget.back,
                 icon: const Icon(Icons.chevron_left_rounded)),
-            Expanded(
-                child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: peer == c.account ? null : widget.openPeer,
-                    child: Row(children: [
-                      AccountAvatar(
-                          controller: c,
-                          account: peer,
-                          size: 40,
-                          favorites: peer == c.account),
-                      const SizedBox(width: 12),
-                      Expanded(
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                            Text(c.peerName(peer),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    fontSize: 16, fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 3),
-                            Text(_statusLine(c, peer),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: context.shadeColor(ShadeColors.textMuted))),
-                          ])),
-                    ]))),
+            Expanded(child: ConversationTitle(
+              avatar: AccountAvatar(controller: c, account: peer, size: 40, favorites: peer == c.account),
+              name: c.peerName(peer),
+              status: peer == c.account ? 'Ваши личные заметки' : _statusLine(c, peer),
+              onOpenProfile: peer == c.account ? null : widget.openPeer,
+            )),
             IconButton(
                 tooltip: 'Проверить ключ контакта',
                 onPressed: () => c.act('verify', {'account': peer}),
@@ -923,9 +900,7 @@ class _ConversationState extends State<_Conversation>
                               context.shadeColor(ShadeColors.textSecondary))))
               : const SizedBox(width: double.infinity)),
       Expanded(
-          child: CustomPaint(
-              painter: _ConversationPatternPainter(
-                  light: Theme.of(context).brightness == Brightness.light),
+          child: ShadeConversationBackground(
               child: Align(
                   alignment: Alignment.topCenter,
                   child: ConstrainedBox(
@@ -968,12 +943,7 @@ class _ConversationState extends State<_Conversation>
                                         originalIndex < items.length &&
                                         items[originalIndex]['from'] ==
                                             m['from'] &&
-                                        ((items[originalIndex]['createdAt']
-                                                        as num) -
-                                                    (m['createdAt'] as num))
-                                                .abs() <
-                                            180000 &&
-                                        DateUtils.isSameDay(
+                                        groupChatMessages(
                                             date,
                                             DateTime.fromMillisecondsSinceEpoch(
                                                 (items[originalIndex]
@@ -2283,50 +2253,6 @@ class _AccountAvatarState extends State<AccountAvatar> {
       }
     }
   }
-}
-
-// Subtle conversation backdrop matching the Android chat texture: a staggered
-// grid of tiny circles and crosses over a near-black diagonal gradient
-// (AMOLED — barely visible, never competes with the bubbles).
-class _ConversationPatternPainter extends CustomPainter {
-  const _ConversationPatternPainter({required this.light});
-  final bool light;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bg = Paint()
-      ..shader = ui.Gradient.linear(
-          Offset.zero,
-          Offset(size.width, size.height),
-          light
-              ? const [Color(0xFFFFFFFF), Color(0xFFF7F8F9)]
-              : const [Color(0xFF0C0C0C), Color(0xFF101010)]);
-    canvas.drawRect(Offset.zero & size, bg);
-    final mark = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..color = light ? const Color(0xFFE9EDF1) : const Color(0xFF232326);
-    const stepX = 91.0, circleToCross = 39.0, crossToCircle = 52.0, half = 45.5;
-    var y = 26.0;
-    var circleRow = true;
-    while (y < size.height + 10) {
-      final offset = circleRow ? 0.0 : half;
-      for (var x = offset; x < size.width + 10; x += stepX) {
-        if (circleRow) {
-          canvas.drawCircle(Offset(x, y), 2.2, mark);
-        } else {
-          const r = 3.2;
-          canvas.drawLine(Offset(x - r, y - r), Offset(x + r, y + r), mark);
-          canvas.drawLine(Offset(x - r, y + r), Offset(x + r, y - r), mark);
-        }
-      }
-      y += circleRow ? circleToCross : crossToCircle;
-      circleRow = !circleRow;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ConversationPatternPainter oldDelegate) =>
-      oldDelegate.light != light;
 }
 
 // Key-card identicon, ported from the Android profile_screen.dart painter:
