@@ -12,6 +12,9 @@ void main() {
     final action = tester.getRect(find.text('Ответить'));
     expect(reaction.top, greaterThan(anchor.bottom));
     expect(action.top, greaterThan(reaction.bottom));
+    expect(reaction.width, lessThanOrEqualTo(40));
+    expect(tester.getRect(find.widgetWithText(TextButton, 'Ответить')).width,
+        lessThanOrEqualTo(260));
     expect(tester.takeException(), isNull);
   });
 

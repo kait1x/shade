@@ -529,6 +529,9 @@ class _NativeVoicePlayerState extends State<NativeVoicePlayer>
         width: 248,
         child: Row(children: [
           IconButton(
+              style: IconButton.styleFrom(
+                  minimumSize: const Size.square(44),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap),
               tooltip: _playing ? 'Пауза' : 'Воспроизвести',
               onPressed: _loading ? null : _toggle,
               color: color,

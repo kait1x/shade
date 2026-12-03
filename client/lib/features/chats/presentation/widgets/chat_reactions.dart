@@ -3,13 +3,18 @@ import 'package:shade/core/services/device_v2/payload.dart';
 
 class ChatReactionPicker extends StatelessWidget {
   const ChatReactionPicker(
-      {super.key, required this.selected, required this.onPick});
+      {super.key,
+      required this.selected,
+      required this.onPick,
+      this.compact = false});
   final String? selected;
+  final bool compact;
   final ValueChanged<String?> onPick;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        padding: EdgeInsets.symmetric(
+            horizontal: compact ? 7 : 12, vertical: compact ? 2 : 4),
         child: Wrap(alignment: WrapAlignment.center, spacing: 2, children: [
           for (final emoji in chatReactionEmojis)
             IconButton(
@@ -22,7 +27,7 @@ class ChatReactionPicker extends StatelessWidget {
                       ? Theme.of(context).colorScheme.surfaceContainerHighest
                       : null),
               onPressed: () => onPick(selected == emoji ? null : emoji),
-              icon: Text(emoji, style: const TextStyle(fontSize: 24)),
+              icon: Text(emoji, style: TextStyle(fontSize: compact ? 22 : 24)),
             ),
         ]),
       );

@@ -125,14 +125,15 @@ class _ChatMessageMenu extends StatelessWidget {
                           child: IconButtonTheme(
                             data: IconButtonThemeData(
                               style: IconButton.styleFrom(
-                                fixedSize: const Size.square(44),
-                                minimumSize: const Size.square(44),
+                                fixedSize: const Size.square(39),
+                                minimumSize: const Size.square(39),
                                 padding: EdgeInsets.zero,
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
                             ),
                             child: ChatReactionPicker(
                               selected: reaction,
+                              compact: true,
                               onPick: (emoji) {
                                 ShadeMotion.selection(context);
                                 onSelect(() => pick(emoji));
@@ -247,7 +248,7 @@ class _MenuPosition extends SingleChildLayoutDelegate {
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
     final viewport = _viewport(constraints.biggest);
     final largestSide = math.max(_above(viewport), _below(viewport));
-    final width = math.min(324.0, viewport.width);
+    final width = math.min(260.0, viewport.width);
     // Keep room for the reaction row and at least one action on short screens.
     return BoxConstraints(
       minWidth: width,

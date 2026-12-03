@@ -70,7 +70,7 @@ class _VoiceWaveformState extends State<VoiceWaveform> {
     final seek = widget.onSeek;
 
     return SizedBox(
-      height: 40,
+      height: 36,
       child: CustomPaint(
         painter: _WaveformPainter(
           widget.samples,

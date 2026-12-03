@@ -178,6 +178,10 @@ class _VoicePlayerState extends State<_VoicePlayer> with WidgetsBindingObserver 
       child: Row(
         children: [
           IconButton(
+            style: IconButton.styleFrom(
+              minimumSize: const Size.square(44),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             tooltip: _playing ? 'Пауза' : 'Голосовое',
             color: color,
             onPressed: () => _update('voice.play'),

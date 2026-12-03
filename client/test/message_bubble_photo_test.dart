@@ -106,6 +106,42 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('photo slot stays fixed and status sits over the frame',
+      (tester) async {
+    final bytes = photoBytes(900, 600);
+    Future<void> pump(Uint8List? data) => tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: MessageBubble(
+                  text: '',
+                  timestamp: DateTime(2026, 12, 3, 10, 30),
+                  isMine: true,
+                  isImage: true,
+                  imageLoading: data == null,
+                  imageData: data,
+                  status: 'read')),
+        ));
+    final slot = find.byKey(const ValueKey('photo-slot'));
+    final plate = find.byKey(const ValueKey('photo-metadata'));
+
+    await pump(null);
+    final reserved = tester.getSize(slot);
+    expect(find.byIcon(Icons.image_outlined), findsOneWidget);
+    await pump(bytes);
+    expect(tester.getSize(slot), reserved);
+    await loadPhotos(tester, find.byType(Image));
+    expect(tester.getSize(slot), reserved);
+    final frame = tester.getRect(find.byType(RawImage));
+    expect(frame.contains(tester.getRect(plate).center), isTrue);
+    expect(find.descendant(of: plate, matching: find.text('10:30')),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: plate, matching: find.byIcon(Icons.done_all_rounded)),
+        findsOneWidget);
+    expect(find.text('10:30'), findsOneWidget);
+    expect(outgoingBubble, findsNothing);
+  });
+
   testWidgets('wide and tall photos fit a narrow pane without cropping',
       (tester) async {
     final wide = photoBytes(1600, 400);
@@ -144,7 +180,8 @@ void main() {
     final bytes = photoBytes(640, 320);
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
-            body: Column(children: [photoBubble(bytes), photoBubble(bytes)]))));
+            body:
+                ListView(children: [photoBubble(bytes), photoBubble(bytes)]))));
 
     final images = find.byType(Image);
     await loadPhotos(tester, images);

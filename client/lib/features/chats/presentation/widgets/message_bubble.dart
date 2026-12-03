@@ -102,51 +102,83 @@ class _MessageBubbleState extends State<MessageBubble> {
     ));
   }
 
-  Widget _photoPreview(
-      BuildContext context, BoxConstraints bounds, Uint8List bytes) {
-    final maxWidth = (bounds.maxWidth * .64).clamp(0.0, 440.0);
-    final maxHeight =
-        (MediaQuery.sizeOf(context).height * .6).clamp(1.0, 460.0);
+  Widget _photoPreview(BuildContext context, BoxConstraints bounds,
+      Uint8List? bytes, Widget metadata) {
+    // All stages share one slot. The frame fits inside it at its own ratio.
+    final width = (bounds.maxWidth * .64).clamp(0.0, 440.0);
+    final height = math.min(width, 300.0);
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
-    final preview = _BoundedPhotoImage(
-      bytes,
-      maxWidth: (maxWidth * pixelRatio).ceil().clamp(1, 1080),
-      maxHeight: (maxHeight * pixelRatio).ceil().clamp(1, 1080),
-    );
-    return HeroMode(
-      enabled: !MediaQuery.disableAnimationsOf(context),
-      child: Hero(
-        tag: _photoHeroTag,
-        child: ClipRRect(
-          key: _photoKey,
-          borderRadius: BorderRadius.circular(14),
-          child: ConstrainedBox(
-            constraints:
-                BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
-            child: Image(
-              image: preview,
-              fit: BoxFit.contain,
-              semanticLabel: 'Открыть фото',
-              frameBuilder: (_, child, frame, __) => frame == null
-                  ? const SizedBox(
-                      width: 144,
-                      height: 108,
-                      child: Center(
-                          child: Icon(Icons.image_outlined,
-                              semanticLabel: 'Загрузка фото')),
-                    )
-                  : GestureDetector(
-                      onTap: () => _openPhoto(bytes, preview), child: child),
-              errorBuilder: (_, __, ___) => const SizedBox(
-                width: 144,
-                height: 108,
-                child: Center(
-                    child: Icon(Icons.broken_image_outlined,
-                        semanticLabel: 'Фото недоступно')),
+    final preview = bytes == null
+        ? null
+        : _BoundedPhotoImage(
+            bytes,
+            maxWidth: (width * pixelRatio).ceil().clamp(1, 1080),
+            maxHeight: (height * pixelRatio).ceil().clamp(1, 1080),
+          );
+    Widget statusPlate() => DecoratedBox(
+          key: const ValueKey('photo-metadata'),
+          decoration: BoxDecoration(
+              color: const Color(0xB8000000),
+              borderRadius: BorderRadius.circular(9)),
+          child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: metadata),
+        );
+    Widget placeholder({required bool loading}) =>
+        Stack(fit: StackFit.expand, children: [
+          ColoredBox(color: context.shadeColor(ShadeColors.incomingBubble)),
+          Center(
+              child: Icon(
+                  loading ? Icons.image_outlined : Icons.broken_image_outlined,
+                  semanticLabel:
+                      loading ? 'Загрузка фото' : 'Фото недоступно')),
+          Positioned(right: 6, bottom: 6, child: statusPlate()),
+        ]);
+    return SizedBox(
+      key: const ValueKey('photo-slot'),
+      width: width,
+      height: height,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: preview == null
+            ? placeholder(loading: widget.imageLoading)
+            : Align(
+                alignment: widget.isMine
+                    ? Alignment.bottomRight
+                    : Alignment.bottomLeft,
+                child: HeroMode(
+                  enabled: !MediaQuery.disableAnimationsOf(context),
+                  child: Hero(
+                    tag: _photoHeroTag,
+                    child: Image(
+                      image: preview,
+                      fit: BoxFit.contain,
+                      semanticLabel: 'Открыть фото',
+                      frameBuilder: (_, child, frame, __) {
+                        if (frame == null) {
+                          return SizedBox.expand(
+                              child: placeholder(loading: true));
+                        }
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: Stack(children: [
+                            GestureDetector(
+                                key: _photoKey,
+                                onTap: () => _openPhoto(bytes!, preview),
+                                child: child),
+                            Positioned(
+                                right: 6,
+                                bottom: 6,
+                                child: IgnorePointer(child: statusPlate())),
+                          ]),
+                        );
+                      },
+                      errorBuilder: (_, __, ___) =>
+                          SizedBox.expand(child: placeholder(loading: false)),
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -186,9 +218,11 @@ class _MessageBubbleState extends State<MessageBubble> {
               _formatTimestamp(timestamp),
               style: TextStyle(
                 fontSize: 11,
-                color: isMine
-                    ? Colors.black54
-                    : context.shadeColor(ShadeColors.textSecondary),
+                color: isImage
+                    ? Colors.white
+                    : isMine
+                        ? Colors.black54
+                        : context.shadeColor(ShadeColors.textSecondary),
               ),
             ),
             if (isMine) ...[
@@ -197,7 +231,8 @@ class _MessageBubbleState extends State<MessageBubble> {
                   child: AnimatedSwitcher(
                       duration: ShadeMotion.duration(context, 160),
                       child: KeyedSubtree(
-                          key: ValueKey(status), child: _buildStatusIcon()))),
+                          key: ValueKey(status),
+                          child: _buildStatusIcon(overPhoto: isImage)))),
             ],
           ],
         ));
@@ -227,14 +262,17 @@ class _MessageBubbleState extends State<MessageBubble> {
                       ),
                       margin: _bubbleMargin,
                       padding: isImage
-                          ? const EdgeInsets.fromLTRB(4, 4, 4, 6)
+                          ? EdgeInsets.zero
                           : EdgeInsets.symmetric(
                               horizontal: 11,
-                              vertical: widget.voicePlayer == null ? 8 : 5),
+                              vertical: widget.voicePlayer == null ? 8 : 3),
                       decoration: BoxDecoration(
-                        color: isMine
-                            ? const Color(0xFFE8E8EA)
-                            : context.shadeColor(ShadeColors.incomingBubble),
+                        color: isImage
+                            ? Colors.transparent
+                            : isMine
+                                ? const Color(0xFFE8E8EA)
+                                : context
+                                    .shadeColor(ShadeColors.incomingBubble),
                         borderRadius: BorderRadius.only(
                           topLeft:
                               !isMine && groupedWithPrevious ? joined : outer,
@@ -301,20 +339,8 @@ class _MessageBubbleState extends State<MessageBubble> {
                                 ],
                               ),
                             ),
-                          if (isImage && imageData != null)
-                            _photoPreview(context, bounds, imageData),
-                          if (isImage && imageData == null)
-                            Padding(
-                                padding: EdgeInsets.all(20),
-                                child: Text(
-                                    widget.imageLoading
-                                        ? 'Загрузка фото…'
-                                        : 'Фото недоступно',
-                                    style: TextStyle(
-                                        color: isMine
-                                            ? Colors.black87
-                                            : context.shadeColor(
-                                                ShadeColors.textPrimary)))),
+                          if (isImage)
+                            _photoPreview(context, bounds, imageData, metadata),
                           if (widget.voicePlayer != null) widget.voicePlayer!,
                           if (widget.onOpenLocation != null) ...[
                             if (point != null)
@@ -355,10 +381,10 @@ class _MessageBubbleState extends State<MessageBubble> {
                                 metadata,
                               ],
                             )
-                          else
+                          else if (!isImage)
                             Padding(
                               padding: EdgeInsets.only(
-                                  top: 4, right: isImage ? 5 : 0),
+                                  top: widget.voicePlayer == null ? 4 : 0),
                               child: metadata,
                             ),
                         ],
@@ -388,7 +414,7 @@ class _MessageBubbleState extends State<MessageBubble> {
             child: emojis.isEmpty
                 ? const SizedBox.shrink()
                 : Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 3, 12, 0),
+                    padding: const EdgeInsets.fromLTRB(12, 1, 12, 0),
                     child: Wrap(
                       spacing: 4,
                       runSpacing: 4,
@@ -422,32 +448,31 @@ class _MessageBubbleState extends State<MessageBubble> {
         _ => 'Отправлено',
       };
 
-  Widget _buildStatusIcon() {
+  Widget _buildStatusIcon({required bool overPhoto}) {
+    final muted = overPhoto ? Colors.white70 : Colors.black54;
     switch (widget.status) {
       case 'blocked':
         return Tooltip(
             message: widget.deliveryLabel ?? 'Отправка заблокирована',
-            child: const Icon(Icons.error_outline_rounded,
-                size: 14, color: Colors.black54));
+            child: Icon(Icons.error_outline_rounded, size: 14, color: muted));
       case 'queued':
-        return const Tooltip(
+        return Tooltip(
             message: 'Ожидает соединения',
-            child:
-                Icon(Icons.schedule_rounded, size: 14, color: Colors.black54));
+            child: Icon(Icons.schedule_rounded, size: 14, color: muted));
       case 'read':
-        return const Tooltip(
+        return Tooltip(
             message: 'Прочитано',
             child: Icon(Icons.done_all_rounded,
-                size: 15, color: Color(0xFF181818)));
+                size: 15,
+                color: overPhoto ? Colors.white : const Color(0xFF181818)));
       case 'delivered':
-        return const Tooltip(
+        return Tooltip(
             message: 'Доставлено',
-            child:
-                Icon(Icons.done_all_rounded, size: 15, color: Colors.black54));
+            child: Icon(Icons.done_all_rounded, size: 15, color: muted));
       default: // sent
-        return const Tooltip(
+        return Tooltip(
             message: 'Отправлено',
-            child: Icon(Icons.done_rounded, size: 15, color: Colors.black54));
+            child: Icon(Icons.done_rounded, size: 15, color: muted));
     }
   }
 }

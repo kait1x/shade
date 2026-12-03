@@ -311,7 +311,9 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                           timestamp: time,
                           isMine: msg.mine,
                           isEncrypted: true,
-                          isImage: !retracted && msg.isImage,
+                          isImage: !retracted &&
+                              (msg.isImage ||
+                                  (msg.mediaPending && !msg.isVoice)),
                           imageData: msg.isImage ? msg.imageData : null,
                           myReaction: retracted ? null : msg.myReaction,
                           peerReaction: retracted ? null : msg.peerReaction,
