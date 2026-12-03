@@ -99,7 +99,8 @@ test('public handle resolves to its new owner without changing either signed dir
   await register(relay, owner, await relay.login('synthetic-new-owner-google'));
   await relay.close();
   relay = await fixture({ dataDir, storageSecret,
-    publicHandleAssignments: { old_handle: null, new_owner: 'old_handle' } });
+    publicHandleAssignments: { old_handle: null, extra_name: null,
+      new_owner: { handle: 'old_handle', aliases: ['extra_name'] } } });
   const cookie = await relay.login('synthetic-new-owner-google');
   const search = await operation(relay, owner, cookie, 'feed.people', { query: 'old_handle' });
   assert.equal(search.response.status, 200);
@@ -108,6 +109,11 @@ test('public handle resolves to its new owner without changing either signed dir
   const oldCookie = await relay.login('synthetic-old-handle-google');
   const publicSearch = await operation(relay, old, oldCookie, 'feed.people', { query: 'old_handle' });
   assert.deepEqual(publicSearch.result.people, [{ account: 'new_owner', handle: 'old_handle' }]);
+  const alias = await operation(relay, old, oldCookie, 'feed.people', { query: 'extra_name' });
+  assert.equal(alias.result.exact, 'new_owner');
+  assert.deepEqual(alias.result.people, publicSearch.result.people);
+  const profile = await operation(relay, old, oldCookie, 'feed.list', { author: 'new_owner' });
+  assert.deepEqual(profile.result.aliases, ['extra_name']);
   assert.equal((await relay.request('/api/session', undefined, cookie)).result.handle, 'old_handle');
   assert.equal((await relay.request('/api/session', undefined, oldCookie)).result.handle, null);
   const retiredName = await operation(relay, owner, cookie, 'feed.people', { query: 'new_owner' });

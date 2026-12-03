@@ -21,7 +21,7 @@ export function createV2Stickers({ registry, io, sessionAccount, publicHandles }
     get(name) {
       const dir = registry.directory(name);
       const handle = publicHandles ? publicHandles.handleFor(name) : name;
-      return { publicKey: dir.root, handle,
+      return { publicKey: dir.root, handle, aliases: publicHandles?.aliasesFor(name) ?? [],
         displayName: handle ?? `Прежний аккаунт (${name})`, avatarUrl: null };
     }
   };

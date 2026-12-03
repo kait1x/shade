@@ -1120,6 +1120,7 @@ export class AlphaClient extends EventTarget {
     const data = await this.peerProfile(account);
     const meta = { name: data.displayName || '', digest: await hash(data.image || ''),
       handle: Object.hasOwn(data, 'handle') ? data.handle : account,
+      aliases: Array.isArray(data.aliases) ? data.aliases : [],
       frame: ['none', 'minimal', 'silver', 'graphite'].includes(data.frame) ? data.frame : 'none',
       image: typeof data.image === 'string' ? data.image : null,
       imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : null, at: Date.now() };

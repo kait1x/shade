@@ -1147,6 +1147,7 @@ function pairingOnboarding(account) {
 let recoveryPackage = null, recoveryState = null, recoveryBusy = false;
 let cloudRecoverySaved = false;
 let publicHandle;
+let publicAliases = [];
 function projectRecovery(patch) {
   recoveryState = { ...(recoveryState || {}), ...patch };
   if (window.shadeReceive) window.shadeReceive(JSON.stringify({ mode: 'recovery', recovery: recoveryState }));
@@ -1384,7 +1385,7 @@ function renderNow() {
       }
       return {};
     }
-    return { name: cached.name, handle: cached.handle, avatarDigest: cached.digest, frame: cached.frame };
+    return { name: cached.name, handle: cached.handle, aliases: cached.aliases, avatarDigest: cached.digest, frame: cached.frame };
   };
   const messageSource = client.state.messages;
   const messageAccount = client.session.account;
@@ -1420,6 +1421,7 @@ function renderNow() {
       canSaveRecovery: Boolean(client.state.backup && !client.state.own.genesis.legacy),
       cloudRecoverySaved,
       handle: publicHandle === undefined ? client.session.account : publicHandle,
+      aliases: publicAliases,
     },
     typing: client.typingUntil || {},
     presence: client.presence || {},
@@ -1489,6 +1491,7 @@ async function openApp() {
     if (status.account === client.session?.account) {
       cloudRecoverySaved = status.cloudRecoverySaved === true;
       publicHandle = status.handle;
+      publicAliases = Array.isArray(status.aliases) ? status.aliases : [];
       render();
     }
   }).catch(() => {});

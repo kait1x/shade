@@ -287,6 +287,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     res.json({ authenticated: true, googleConfigured: provider.configured, account, vapidPublicKey, serverTime,
       email: typeof s.profile?.email === 'string' ? s.profile.email : null,
       handle: account ? publicHandles.handleFor(account) : null,
+      aliases: account ? publicHandles.aliasesFor(account) : [],
       cloudRecoverySaved: Boolean(account && registry.hasRecoveryBackup(account)),
       directory: account ? registry.directory(account) : null });
   });

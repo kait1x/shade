@@ -5,18 +5,29 @@ export function createPublicHandles(assignments = {}) {
     'Invalid public handle configuration');
   const byAccount = new Map(Object.entries(assignments));
   const byHandle = new Map();
-  for (const [account, handle] of byAccount) {
+  const profiles = new Map();
+  for (const [account, entry] of byAccount) {
+    const { handle, aliases = [] } = entry && typeof entry === 'object'
+      ? entry : { handle: entry };
     check(ACCOUNT.test(account) && (handle === null ||
       (typeof handle === 'string' && ACCOUNT.test(handle))), 'Invalid public handle');
-    if (handle === null) continue;
-    check(!byHandle.has(handle), 'Duplicate public handle');
-    // Make displacement explicit, even if the other account is currently absent.
-    check(handle === account || byAccount.has(handle), 'Public handle displacement must be explicit');
-    byHandle.set(handle, account);
+    check(Array.isArray(aliases) && aliases.length <= 8 && (handle !== null || !aliases.length),
+      'Invalid public handle aliases');
+    profiles.set(account, { handle, aliases: [...aliases] });
+    for (const name of handle === null ? [] : [handle, ...aliases]) {
+      check(typeof name === 'string' && ACCOUNT.test(name), 'Invalid public handle alias');
+      check(!byHandle.has(name), 'Duplicate public handle');
+      // Keep collisions with legacy account IDs explicit.
+      check(name === account || byAccount.has(name), 'Public handle displacement must be explicit');
+      byHandle.set(name, account);
+    }
   }
   return {
     handleFor(account) {
-      return byAccount.has(account) ? byAccount.get(account) : account;
+      return profiles.has(account) ? profiles.get(account).handle : account;
+    },
+    aliasesFor(account) {
+      return profiles.get(account)?.aliases ?? [];
     },
     resolve(handle, accounts) {
       const account = byHandle.get(handle) ?? (byAccount.has(handle) ? null : handle);

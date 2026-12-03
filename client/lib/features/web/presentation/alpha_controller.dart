@@ -45,6 +45,15 @@ class AlphaController extends ChangeNotifier {
       Map<String, dynamic>.from(data['typing'] as Map? ?? {});
   Map<String, dynamic> get presence =>
       Map<String, dynamic>.from(data['presence'] as Map? ?? {});
+  List<String> peerAliases(String account) {
+    for (final peer in peers) {
+      if (peer['account'] == account) {
+        return (peer['aliases'] as List?)?.cast<String>() ?? const [];
+      }
+    }
+    return const [];
+  }
+
   String? peerHandle(String account) {
     for (final peer in peers) {
       if (peer['account'] == account && peer.containsKey('handle')) {

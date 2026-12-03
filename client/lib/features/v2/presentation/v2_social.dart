@@ -22,11 +22,13 @@ import 'v2_providers.dart';
 class PublicProfile {
   final String name;
   final String? handle;
+  final List<String> aliases;
   final AvatarFrame frame;
   final Uint8List? image;
   final int revision;
   PublicProfile(Map<String, dynamic> json, String account)
       : handle = json.containsKey('handle') ? json['handle'] as String? : account,
+        aliases = (json['aliases'] as List?)?.cast<String>() ?? const [],
         name = json['displayName'] as String? ?? '',
         frame = AvatarFrame.values.firstWhere((f) => f.name == json['frame'],
             orElse: () => AvatarFrame.none),
@@ -332,6 +334,9 @@ class _PeerProfileState extends ConsumerState<PeerProfile> {
                 Center(child: SelectableText('@$handle'))
               else if (profile != null)
                 const Center(child: Text('Публичный ник не назначен')),
+              if (profile != null && profile.aliases.isNotEmpty)
+                Center(child: SelectableText(
+                    'Также ${profile.aliases.map((name) => '@$name').join(', ')}')),
               if (result.hasError)
                 TextButton(
                     onPressed: () =>

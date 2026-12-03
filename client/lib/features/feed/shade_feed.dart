@@ -46,6 +46,7 @@ class ShadeFeed extends StatefulWidget {
 class _ShadeFeedState extends State<ShadeFeed> {
   final _posts = <Map<String, dynamic>>[];
   String? _authorHandle;
+  List<String> _aliases = const [];
   final _busy = <String>{};
   Map<String, dynamic>? _next;
   int _loadVersion = 0;
@@ -89,6 +90,7 @@ class _ShadeFeedState extends State<ShadeFeed> {
         _authorHandle = result.containsKey('handle')
             ? result['handle'] as String?
             : widget.author;
+        _aliases = (result['aliases'] as List?)?.cast<String>() ?? const [];
       });
     } catch (_) {
       if (mounted && version == _loadVersion) setState(() => _failed = true);
@@ -199,7 +201,9 @@ class _ShadeFeedState extends State<ShadeFeed> {
         ListTile(
           leading: _avatar(author, 44),
           title: Text(_handleLabel(_authorHandle, author, pending: _loading)),
-          subtitle: const Text('Публикации'),
+          subtitle: _aliases.isEmpty
+              ? const Text('Публикации')
+              : SelectableText('Также ${_aliases.map((name) => '@$name').join(', ')}'),
           trailing: _own
               ? null
               : OutlinedButton(

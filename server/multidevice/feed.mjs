@@ -53,7 +53,8 @@ export function createFeed({ registry, dataDir, publicHandles }) {
         check(typeof query === 'string' && /^[a-z0-9_]{0,32}$/.test(query), 'Invalid feed search');
         const accounts = registry.list().map(user => user.account);
         const people = accounts.map(account => ({ account, handle: publicHandles.handleFor(account) }))
-          .filter(person => person.account !== viewer && person.handle?.includes(query))
+          .filter(person => person.account !== viewer && person.handle !== null &&
+            (person.handle.includes(query) || publicHandles.aliasesFor(person.account).some(alias => alias.includes(query))))
           .sort((a, b) => a.handle.localeCompare(b.handle)).slice(0, 25);
         return { accounts: people.map(person => person.account), people,
           exact: query ? publicHandles.resolve(query, accounts) : null };
@@ -75,6 +76,7 @@ export function createFeed({ registry, dataDir, publicHandles }) {
         return {
           posts: page.map(post => ({ ...project(post, viewer), handle: publicHandles.handleFor(post.author) })),
           handle: author === null ? null : publicHandles.handleFor(author),
+          aliases: author === null ? [] : publicHandles.aliasesFor(author),
           following: author && follows(state, viewer, author),
           next: rows.length > PAGE_SIZE ? { createdAt: last.createdAt, id: last.id } : null
         };

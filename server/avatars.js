@@ -37,7 +37,7 @@ function avatarFields(settings,user,name) {
     imageUrl:custom ? null : (user.avatarUrl || null),
     frame:owns ? (settings.avatarFrame || 'none') : 'none', revision:settings.avatarRevision || 0,
     displayName:settings.displayName || user.displayName || name,
-    ...(Object.hasOwn(user, 'handle') ? {handle:user.handle} : {})};
+    ...(Object.hasOwn(user, 'handle') ? {handle:user.handle, aliases:user.aliases} : {})};
 }
 // Reused nicknames must never inherit a deleted account's private photo.
 const avatarOwner = user => createHash('sha256').update(user.publicKey || '').digest('hex');

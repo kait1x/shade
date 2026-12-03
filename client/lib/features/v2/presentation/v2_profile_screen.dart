@@ -72,6 +72,7 @@ class _ProfileBody extends ConsumerWidget {
         ? 'Публичный ник не назначен'
         : '@$publicName';
     final name = publicName ?? profile.account;
+    final aliases = (session?['aliases'] as List?)?.cast<String>() ?? const <String>[];
     final visibleName = remote?.name.isNotEmpty == true
         ? remote!.name
         : name.isEmpty
@@ -154,7 +155,9 @@ class _ProfileBody extends ConsumerWidget {
                         ListTile(
                           leading: const Icon(Icons.alternate_email_rounded),
                           title: Text(handle),
-                          subtitle: const Text('Имя пользователя'),
+                          subtitle: aliases.isEmpty
+                              ? const Text('Имя пользователя')
+                              : SelectableText('Также ${aliases.map((name) => '@$name').join(', ')}'),
                           onTap: () =>
                               _copy(context, handle, 'Никнейм скопирован'),
                         ),

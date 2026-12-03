@@ -1573,6 +1573,7 @@ class _Profile extends StatelessWidget {
         ? controller.profile['handle'] as String?
         : controller.account;
     final publicTag = handle == null ? 'Публичный ник не назначен' : '@$handle';
+    final aliases = (controller.profile['aliases'] as List?)?.cast<String>() ?? const <String>[];
     final name = handle ?? controller.account;
     final visibleName = displayName.isNotEmpty
         ? displayName
@@ -1690,7 +1691,10 @@ class _Profile extends StatelessWidget {
                           ListTile(
                             leading: const Icon(Icons.alternate_email_rounded),
                             title: Text(publicTag),
-                            subtitle: const Text('Имя пользователя'),
+                            subtitle: aliases.isEmpty
+                                ? const Text('Имя пользователя')
+                                : SelectableText(
+                                    'Также ${aliases.map((name) => '@$name').join(', ')}'),
                           ),
                           if (controller.email != null) ...[
                             ListTile(
@@ -2087,6 +2091,9 @@ class _PeerProfile extends StatelessWidget {
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                             fontSize: 28, fontWeight: FontWeight.w700)),
+                    if (c.peerAliases(peer).isNotEmpty)
+                      Center(child: SelectableText(
+                          'Также ${c.peerAliases(peer).map((name) => '@$name').join(', ')}')),
                     const SizedBox(height: 6),
                     OutlinedButton.icon(
                       onPressed: () => ShadeFeed.profile(
