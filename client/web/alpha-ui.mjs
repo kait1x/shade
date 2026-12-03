@@ -1536,6 +1536,7 @@ async function openApp() {
           return JSON.stringify({ ok: true, data: media && !voiceMime(media.mime) ? media.data : null });
         }
         case 'select':
+          if (selected !== data.account) client.watchPeer(selected, false);
           selected = data.account; ui.selected = selected; saveUi(); render();
           client.watchPeer(selected, true);
           refreshDialogRouting(selected, true);
@@ -1550,6 +1551,7 @@ async function openApp() {
           const account = Object.hasOwn(search, 'exact') ? search.exact : handle;
           if (!account) throw Error('Аккаунт с таким никнеймом не найден');
           if (account !== client.session.account) await client.tofuContact(account);
+          if (selected !== account) client.watchPeer(selected, false);
           selected = account; ui.selected = selected; saveUi(); render();
           client.watchPeer(selected, true);
           refreshDialogRouting(selected, true);
@@ -1713,7 +1715,7 @@ function verifyContact(account) {
 }
 client.addEventListener('change', render);
 window.addEventListener('offline', render); window.addEventListener('online', render);
-window.addEventListener('pagehide', () => client.stop());
+window.addEventListener('pagehide', () => { client.persistNow(); client.stop(); });
 window.addEventListener('pageshow', event => { if (event.persisted && ready) client.start().catch(e => notice(e.message)); });
 
 async function boot() {

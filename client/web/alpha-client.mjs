@@ -127,9 +127,14 @@ export class AlphaClient extends EventTarget {
     // готовит обработчики жизненного цикла страницы и сети.
     super(); this.tail = Promise.resolve(); this.connected = false; this.stopped = false;
     this.queueRetryAt = new Map();
-    this.foreground = () => { if (!document.hidden) this.sync().catch(() => {}); };
-    this.online = () => { this.socket?.connect(); this.sync().catch(() => {}); };
-    this.offline = () => { this.socket?.disconnect(); this.connected = false; this.changed(); };
+    this.watching = new Set();
+    this.sessionVersion = 0;
+    this.foreground = () => { if (!document.hidden) this.resumeRealtime(); };
+    this.online = () => this.resumeRealtime();
+    this.offline = () => {
+      this.closeRealtime();
+      this.clearRealtimeState();
+    };
     // iPhone reliability: when the page is hidden or closed (app switcher,
     // Safari tab close), re-commit the current state and re-warm the deletion
     // journal so the platform flush has the freshest data before a kill.
@@ -226,6 +231,25 @@ export class AlphaClient extends EventTarget {
   // Challenge-response: сервер выдаёт одноразовый nonce, устройство подписывает
   // его вместе с хэшем операции. Сервер убеждается, что запрос идёт от владельца
   // ключа, а повторное использование запроса невозможно.
+  async withDeviceSession(request) {
+    const version = this.sessionVersion;
+    try { return await request(); }
+    catch (error) {
+      if (error?.message !== 'login_required' || this.stopped || !this.state?.registered) throw error;
+      if (this.sessionRenewal || this.sessionVersion === version) {
+        this.sessionRenewal ??= (async () => {
+          const session = this.session;
+          const auth = await this.proof('device-session');
+          if (this.stopped || this.session !== session) throw error;
+          await api('/api/v2/session/device', auth);
+          this.sessionVersion++;
+        })().finally(() => { this.sessionRenewal = null; });
+        await this.sessionRenewal;
+      }
+      return request();
+    }
+  }
+
   async proof(op, body = null) {
     const signedBody = op === 'send' ? await hash(messageText(body)) :
       op === 'send.batch' ? await Promise.all(body.map(message => hash(messageText(message)))) : body;
@@ -247,8 +271,9 @@ export class AlphaClient extends EventTarget {
   }
   // Любая операция с сервером сопровождается доказательством владения ключом.
   async operation(op, body = null) {
-    return api('/api/v2/operation', { op, body, auth: await this.proof(op, body) },
-      { timeoutMs: 75000 });
+    return this.withDeviceSession(async () =>
+      api('/api/v2/operation', { op, body, auth: await this.proof(op, body) },
+        { timeoutMs: 75000 }));
   }
   // Проверка директории устройств: если для контакта уже закреплён отпечаток
   // (pin), любое изменение genesis/root блокирует работу — защита от подмены
@@ -701,7 +726,8 @@ export class AlphaClient extends EventTarget {
   // requested while offline) every peer is re-watched on 'connect'.
   watchPeer(peer, watch) {
     if (typeof peer !== 'string' || peer === this.session?.account) return;
-    if (watch) (this.watching ??= new Set()).add(peer); else this.watching?.delete(peer);
+    if (watch === this.watching.has(peer)) return;
+    if (watch) this.watching.add(peer); else this.watching.delete(peer);
     if (!this.socket?.connected) return;
     this.socket.emit(watch ? 'watch' : 'unwatch', { peer });
   }
@@ -1150,38 +1176,96 @@ export class AlphaClient extends EventTarget {
     this.syncTimer = timer;
   }
 
-  // Запуск клиента: первичная синхронизация, Socket.IO с доказательством
-  // владения ключом в auth, переподключение с нарастающей задержкой,
-  // периодический sync и реакции на visibility/online/offline.
+  clearRealtimeState() {
+    this.connected = false;
+    this.presence = {};
+    this.typingUntil = {};
+    this.changed();
+  }
+
+  closeRealtime() {
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    clearTimeout(this.socketDeadline);
+    // Invalidate a proof request that is still in flight.
+    this.socketAttempt = null;
+    this.socket?.disconnect();
+  }
+
+  resumeRealtime() {
+    if (this.stopped || !navigator.onLine || !this.socket) return;
+    if (this.socket.connected || this.reconnectTimer) this.closeRealtime();
+    this.openRealtime();
+    this.scheduleSync();
+  }
+
+  retryRealtime() {
+    if (this.stopped || !navigator.onLine || this.reconnectTimer) return;
+    const delay = Math.min(30000, 1000 * 2 ** this.socketFailures);
+    this.socketFailures = Math.min(5, this.socketFailures + 1);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.openRealtime();
+    }, delay);
+  }
+
+  async openRealtime() {
+    const socket = this.socket;
+    if (this.stopped || !navigator.onLine || !socket || socket.connected || this.socketAttempt) return;
+    const attempt = this.socketAttempt = {};
+    try {
+      const auth = await this.withDeviceSession(() => this.proof('socket'));
+      if (this.socketAttempt !== attempt) return;
+      socket.auth = auth;
+      this.socketDeadline = setTimeout(() => {
+        if (this.socketAttempt !== attempt) return;
+        this.closeRealtime();
+        this.retryRealtime();
+      }, 15000);
+      socket.connect();
+    } catch {
+      if (this.socketAttempt !== attempt) return;
+      this.socketAttempt = null;
+      this.retryRealtime();
+    }
+  }
+
   async start() {
+    if (this.socket) return;
     this.stopped = false;
     this.typingUntil = {};
     this.presence = {};
-    this.watching = new Set();
-    // Install reconnect handlers even when the first HTTP request cannot run.
-    // This is essential after opening the PWA from its offline cache.
-    try { if (navigator.onLine) await this.exclusive(() => this.refreshOwn()); }
-    catch (error) { this.lastError = error.message; }
+    this.socketFailures = 0;
     this.socket = window.io({ autoConnect: false, transports: ['websocket'],
-      auth: callback => this.proof('socket').then(callback).catch(() => callback({})),
-      reconnection: true, reconnectionDelay: 1000, reconnectionDelayMax: 10000 });
+      reconnection: false, timeout: 12000 });
     this.socket.on('connect', () => {
+      clearTimeout(this.socketDeadline);
+      this.socketAttempt = null;
+      this.socketFailures = 0;
       this.connected = true;
-      for (const peer of this.watching || []) this.socket.emit('watch', { peer });
-      this.changed(); this.sync().catch(() => {});
+      for (const peer of this.watching) this.socket.emit('watch', { peer });
+      this.changed();
+      this.scheduleSync();
     });
-    this.socket.on('disconnect', () => { this.connected = false; this.changed(); });
-    this.socket.on('connect_error', error => {
-      this.connected = false; this.lastSocketError = error?.message || 'connect_error'; this.changed();
+    this.socket.on('disconnect', reason => {
+      clearTimeout(this.socketDeadline);
+      this.socketAttempt = null;
+      this.clearRealtimeState();
+      if (reason !== 'io client disconnect') this.retryRealtime();
+    });
+    this.socket.on('connect_error', () => {
+      this.closeRealtime();
+      this.clearRealtimeState();
+      this.retryRealtime();
     });
     for (const event of ['inbox', 'receipts', 'retracted']) this.socket.on(event, () => this.scheduleSync());
     // Typing/presence (contract C2) and profile hints (B1) are hints only.
     this.socket.on('typing', data => {
-      if (typeof data?.account !== 'string') return;
+      if (!this.watching.has(data?.account)) return;
       this.typingUntil[data.account] = data.until; this.changed();
     });
     this.socket.on('presence', data => {
-      if (typeof data?.account !== 'string') return;
+      if (!this.watching.has(data?.account)) return;
       this.presence[data.account] = { online: Boolean(data.online), lastSeen: Number(data.lastSeen) || 0 };
       this.changed();
     });
@@ -1191,11 +1275,13 @@ export class AlphaClient extends EventTarget {
       this.changed();
       if (data?.account === this.session.account) this.loadProfile().catch(() => {});
     });
-    if (navigator.onLine) this.socket.connect();
+    this.openRealtime();
     this.timer = setInterval(() => this.scheduleSync(), 15000);
     document.addEventListener('visibilitychange', this.foreground); window.addEventListener('online', this.online);
     window.addEventListener('offline', this.offline);
-    document.addEventListener('visibilitychange', this.hidden); window.addEventListener('pagehide', this.persistNow);
+    document.addEventListener('visibilitychange', this.hidden);
+    try { if (navigator.onLine) await this.exclusive(() => this.refreshOwn()); }
+    catch (error) { this.lastError = error.message; }
     await this.sync();
   }
   // Web Push (contract C6): wake-only notifications, never message content.
@@ -1266,10 +1352,14 @@ export class AlphaClient extends EventTarget {
   }
   // Остановка: сокет, таймер и обработчики окна снимаются.
   stop() {
-    this.stopped = true; this.socket?.disconnect(); clearInterval(this.timer);
+    this.stopped = true;
+    this.closeRealtime();
+    this.socket?.removeAllListeners();
+    this.socket = null;
+    clearInterval(this.timer);
     clearTimeout(this.syncTimer); this.syncTimer = null; this.syncRequested = false;
     document.removeEventListener('visibilitychange', this.foreground); window.removeEventListener('online', this.online);
     window.removeEventListener('offline', this.offline);
-    document.removeEventListener('visibilitychange', this.hidden); window.removeEventListener('pagehide', this.persistNow);
+    document.removeEventListener('visibilitychange', this.hidden);
   }
 }

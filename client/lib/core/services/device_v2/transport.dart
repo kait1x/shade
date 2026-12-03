@@ -41,7 +41,7 @@ class AlphaTransport {
     try {
       return await request();
     } on AlphaTransportException catch (error) {
-      if (error.code != 'login_required' || _disposed) rethrow;
+      if (error.code != 'login_required' || _disposed || _loggingOut) rethrow;
       if (_sessionRenewal != null || sessionCookie == cookie) {
         await (_sessionRenewal ??=
             _renewSession(account, id, privateKey).whenComplete(() {
@@ -66,6 +66,11 @@ class AlphaTransport {
   Timer? _reconnectTimer;
   bool _disposed = false;
   bool _connecting = false;
+  bool _loggingOut = false;
+  ({String account, String id, String privateKey})? _socketIdentity;
+  final _watchedPeers = <String>{};
+  Timer? _socketDeadline;
+  int _socketFailures = 0;
   DateTime? _retryAfter;
 
   /// Вызывается при hint inbox/receipts/retracted, reconnect и каждом периоде
@@ -240,14 +245,27 @@ class AlphaTransport {
           body: {'idToken': idToken, 'nonce': nonce}) as Map<String, dynamic>;
 
   Future<void> logout() async {
-    await _sessionRenewal;
-    try {
-      await _send('POST', '/api/logout');
-    } on AlphaTransportException catch (error) {
-      if (error.code != 'login_required') rethrow;
-    }
-    sessionCookie = null;
+    _loggingOut = true;
+    final identity = _socketIdentity;
+    _socketIdentity = null;
     _disconnectSocket();
+    try {
+      await _sessionRenewal;
+      try {
+        await _send('POST', '/api/logout');
+      } on AlphaTransportException catch (error) {
+        if (error.code != 'login_required') rethrow;
+      }
+      sessionCookie = null;
+    } catch (_) {
+      if (!_disposed) {
+        _socketIdentity = identity;
+        _scheduleReconnect();
+      }
+      rethrow;
+    } finally {
+      _loggingOut = false;
+    }
   }
 
   Future<Map<String, dynamic>> register(Map<String, dynamic> genesis,
@@ -410,18 +428,20 @@ class AlphaTransport {
           privateKey: privateKey) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> directory(String targetAccount,
-          {required String account,
-          required String id,
-          required String privateKey}) async {
+      {required String account,
+      required String id,
+      required String privateKey}) async {
     try {
       return await operation('directory.by_id', targetAccount,
-          account: account, id: id, privateKey: privateKey)
-          as Map<String, dynamic>;
+          account: account,
+          id: id,
+          privateKey: privateKey) as Map<String, dynamic>;
     } on AlphaTransportException catch (error) {
       if (error.code != 'operation_rejected') rethrow;
       return await operation('directory', targetAccount,
-          account: account, id: id, privateKey: privateKey)
-          as Map<String, dynamic>;
+          account: account,
+          id: id,
+          privateKey: privateKey) as Map<String, dynamic>;
     }
   }
 
@@ -456,23 +476,44 @@ class AlphaTransport {
       {required String account,
       required String id,
       required String privateKey}) async {
-    if (_disposed || _connecting) return;
+    if (_disposed) return;
+    _socketIdentity ??= (account: account, id: id, privateKey: privateKey);
+    await _openSocket();
+  }
+
+  /// Replace the previous route after the OS may have suspended networking.
+  void resumeSocket() {
+    if (_socketIdentity == null || _connecting) return;
+    _disconnectSocket();
+    unawaited(_openSocket());
+  }
+
+  Future<void> _openSocket() async {
+    final identity = _socketIdentity;
+    if (_disposed || identity == null || _connecting || _socket != null) return;
     _connecting = true;
+    final (:account, :id, :privateKey) = identity;
     try {
       final operation = operationDigest('socket', null);
-      final challenge = await _send('POST', '/api/v2/challenge',
-              body: {'account': account, 'id': id, 'operation': operation})
-          as Map<String, dynamic>;
+      final challenge = await _withDeviceSession(
+          account,
+          id,
+          privateKey,
+          () async => await _send('POST', '/api/v2/challenge',
+                  body: {'account': account, 'id': id, 'operation': operation})
+              as Map<String, dynamic>);
       final nonce = challenge['nonce'] as String;
       final proof = await crypto.signData(
           requestText(account, id, nonce, operation), privateKey);
-      _disconnectSocket();
+      if (_disposed || _socketIdentity != identity) return;
       final socket = io.io(
           origin,
           io.OptionBuilder()
               .setTransports(['websocket'])
               .disableAutoConnect()
               .disableReconnection()
+              .enableForceNew()
+              .setTimeout(12000)
               .setAuth({
                 'account': account,
                 'id': id,
@@ -487,41 +528,77 @@ class AlphaTransport {
       socket.on('receipts', (_) => onWake?.call());
       socket.on('retracted', (_) => onWake?.call());
       socket.on('typing', (data) {
-        if (data is Map && data['account'] is String && data['until'] is int) {
+        if (data is Map &&
+            _watchedPeers.contains(data['account']) &&
+            data['until'] is int) {
           onTyping?.call(data['account'] as String, data['until'] as int);
         }
       });
       socket.on('presence', (data) {
         if (data is Map &&
-            data['account'] is String &&
+            _watchedPeers.contains(data['account']) &&
             data['online'] is bool) {
           onPresence?.call(data['account'] as String, data['online'] as bool);
         }
       });
-      socket.onConnect((_) => onWake?.call());
-      socket.onDisconnect((_) {
-        if (!_disposed) _scheduleReconnect(account, id, privateKey);
+      void failed(dynamic _) {
+        if (!identical(_socket, socket)) return;
+        _disconnectSocket();
+        _scheduleReconnect();
+      }
+
+      socket.onConnect((_) {
+        _socketDeadline?.cancel();
+        _socketFailures = 0;
+        for (final peer in _watchedPeers) {
+          socket.emit('watch', {'peer': peer});
+        }
+        onWake?.call();
       });
-      socket.onConnectError((_) {
-        if (!_disposed) _scheduleReconnect(account, id, privateKey);
-      });
+      socket.onDisconnect(failed);
+      socket.onConnectError(failed);
+      _socketDeadline = Timer(const Duration(seconds: 15), () => failed(null));
       socket.connect();
+    } catch (_) {
+      if (_socketIdentity == identity) {
+        _disconnectSocket();
+        _scheduleReconnect();
+      }
     } finally {
       _connecting = false;
     }
   }
 
-  /// Presence/typing подписки и сигналы (socket уже авторизован proof-ом).
-  void watch(String peer) => _socket?.emit('watch', {'peer': peer});
-  void unwatch(String peer) => _socket?.emit('unwatch', {'peer': peer});
-  void sendTyping(String peer) => _socket?.emit('typing', {'peer': peer});
+  void watch(String peer) {
+    final socket = _socket;
+    if (_watchedPeers.add(peer) && socket?.connected == true) {
+      socket!.emit('watch', {'peer': peer});
+    }
+  }
 
-  void _scheduleReconnect(String account, String id, String privateKey) {
-    _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(const Duration(seconds: 5), () {
-      if (!_disposed)
-        connectSocket(account: account, id: id, privateKey: privateKey);
-    });
+  void unwatch(String peer) {
+    final socket = _socket;
+    if (_watchedPeers.remove(peer) && socket?.connected == true) {
+      socket!.emit('unwatch', {'peer': peer});
+    }
+  }
+
+  void sendTyping(String peer) {
+    final socket = _socket;
+    if (socket?.connected == true) socket!.emit('typing', {'peer': peer});
+  }
+
+  void _scheduleReconnect() {
+    if (_disposed ||
+        _socketIdentity == null ||
+        _reconnectTimer?.isActive == true) return;
+    final backoff = Duration(seconds: (1 << _socketFailures).clamp(1, 30));
+    if (_socketFailures < 5) _socketFailures++;
+    final rateLimit = _retryAfter?.difference(DateTime.now());
+    _reconnectTimer = Timer(
+      rateLimit != null && rateLimit > backoff ? rateLimit : backoff,
+      () => unawaited(_openSocket()),
+    );
   }
 
   /// Периодический подписанный fetch чинит потерянные socket hints.
@@ -532,8 +609,17 @@ class AlphaTransport {
 
   void _disconnectSocket() {
     _reconnectTimer?.cancel();
-    _socket?.dispose();
+    _socketDeadline?.cancel();
+    final socket = _socket;
     _socket = null;
+    if (socket == null) return;
+    socket.dispose();
+    if (!_disposed) {
+      for (final peer in _watchedPeers) {
+        onPresence?.call(peer, false);
+        onTyping?.call(peer, 0);
+      }
+    }
   }
 
   void dispose() {

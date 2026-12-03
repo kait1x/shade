@@ -139,6 +139,76 @@ void main() {
     final devices = status[opened['ref']] as List;
     expect(devices.single['acknowledgedAt'], isA<int>());
 
+    // Keep an open conversation across heartbeat loss and cookie invalidation.
+    await request({'action': 'web-realtime'});
+    final online = <bool>[];
+    final typing = <int>[];
+    final renewed = <String>[];
+    transport.onPresence = (peer, value) {
+      if (peer == 'native_web') online.add(value);
+    };
+    transport.onTyping = (peer, until) {
+      if (peer == 'native_web' && until > 0) typing.add(until);
+    };
+    transport.onSessionRenewed = (cookie) async {
+      renewed.add(cookie);
+    };
+
+    Future<void> waitFor(bool Function() condition) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 15));
+      while (!condition() && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(condition(), true);
+    }
+
+    transport.watch('native_web');
+    transport.watch('native_web');
+    await waitFor(() => online.length == 1 && online.last);
+
+    await request({'action': 'heartbeat-loss'});
+    await waitFor(() => online.length >= 2 && !online[1]);
+    final whileAway = await request(
+        {'action': 'web-send', 'text': 'queued during socket loss'});
+    await waitFor(() => online.length >= 3 && online.last);
+    expect(online, [true, false, true]);
+    expect((await request({'action': 'realtime-count'}))['native'], 1);
+
+    final originalCookie = transport.sessionCookie;
+    await request({'action': 'invalidate-native-session'});
+    await waitFor(
+        () => renewed.isNotEmpty && online.length >= 5 && online.last);
+    expect(renewed, hasLength(1));
+    expect(transport.sessionCookie, isNot(originalCookie));
+    await request({'action': 'web-typing'});
+    await waitFor(() => typing.isNotEmpty);
+    expect(typing, hasLength(1));
+
+    final queued = await transport.fetch(
+        account: 'native_android', id: 'primary', privateKey: kp.privateKey);
+    final queuedMessage = queued.whereType<Map<String, dynamic>>().singleWhere(
+        (bundle) =>
+            messageRef(bundle['message'] as Map<String, dynamic>) ==
+            whileAway['ref']);
+    expect(messageRef(queuedMessage['message'] as Map<String, dynamic>),
+        whileAway['ref']);
+    expect(await v2.openMessage(queuedMessage, session, webTrust, nativeTrust),
+        'queued during socket loss');
+    await transport.ack([whileAway['ref'] as String],
+        account: 'native_android', id: 'primary', privateKey: kp.privateKey);
+    final remaining = await transport.fetch(
+        account: 'native_android', id: 'primary', privateKey: kp.privateKey);
+    expect(
+        remaining.whereType<Map<String, dynamic>>().map(
+            (bundle) => messageRef(bundle['message'] as Map<String, dynamic>)),
+        isNot(contains(whileAway['ref'])));
+
+    // Foreground reopens the socket on the current route and restores watches.
+    transport.resumeSocket();
+    await waitFor(() => online.length >= 7 && online.last);
+    expect(online, [true, false, true, false, true, false, true]);
+    expect((await request({'action': 'realtime-count'}))['native'], 1);
+
     // Продление lease: install revision 2 тем же устройством, отправка после.
     final now = DateTime.now().millisecondsSinceEpoch;
     final manifest2 = <String, dynamic>{

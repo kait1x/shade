@@ -24,6 +24,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
+
 import '../../database/database_service.dart';
 import 'crypto.dart';
 import 'payload.dart';
@@ -215,7 +217,7 @@ String _errorText(Object error) {
   return 'Ошибка синхронизации';
 }
 
-class _V2SyncService implements V2SyncService {
+class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
   final V2ChatRepository _repository;
 
   final _changes = StreamController<void>.broadcast();
@@ -224,6 +226,7 @@ class _V2SyncService implements V2SyncService {
 
   Timer? _wakeDebounce;
   bool _started = false;
+  bool _backgrounded = false;
   bool _syncing = false;
   bool _pendingWake = false;
   bool _disposed = false;
@@ -267,6 +270,7 @@ class _V2SyncService implements V2SyncService {
   void start() {
     if (_started || _disposed) return;
     _started = true;
+    WidgetsBinding.instance.addObserver(this);
     _transport.onWake = _scheduleSync;
     _transport.onTyping = (account, until) {
       if (!_typing.isClosed) _typing.add(V2TypingEvent(account, until));
@@ -275,16 +279,23 @@ class _V2SyncService implements V2SyncService {
       if (!_presence.isClosed) _presence.add(V2PresenceEvent(account, online));
     };
     _transport.startPolling();
-    // Socket — только hints; сбой подключения чинится периодическим fetch.
-    // Auth сокета — текущим устройством (не якорем): proof подписывается
-    // ключом сессии, nonce одноразовый при каждом reconnect.
-    unawaited(_transport
-        .connectSocket(
-            account: account,
-            id: _sessionId,
-            privateKey: _session.signingPrivateKey)
-        .catchError((Object _) {}));
+    unawaited(_transport.connectSocket(
+        account: account,
+        id: _sessionId,
+        privateKey: _session.signingPrivateKey));
     unawaited(syncNow());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _backgrounded = true;
+    } else if (state == AppLifecycleState.resumed && _backgrounded) {
+      _backgrounded = false;
+      _transport.resumeSocket();
+      _scheduleSync();
+    }
   }
 
   void _scheduleSync() {
@@ -774,6 +785,7 @@ class _V2SyncService implements V2SyncService {
     _previews.clear();
     _wakeDebounce?.cancel();
     if (_started) {
+      WidgetsBinding.instance.removeObserver(this);
       _transport.onWake = null;
       _transport.onTyping = null;
       _transport.onPresence = null;

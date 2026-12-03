@@ -7,7 +7,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, createHash } from 'node:crypto';
-import { fixture, identity, register, operation, stickers } from '../test/helpers/alpha-fixture.mjs';
+import { io } from 'socket.io-client';
+import { fixture, identity, register, operation, proof, stickers } from '../test/helpers/alpha-fixture.mjs';
 import { buildV1Fixture, writeV1Queue } from '../test/helpers/v1-fixture.mjs';
 import { legacyRoot, messageRef } from '../multidevice/registry.mjs';
 import { sealMessage, openMessage } from '../../client/web/device_crypto.mjs';
@@ -33,7 +34,7 @@ function decodePayload(payload) {
   return { text: payload, reply: null };
 }
 
-let f, web, wc, nc, nativeGenesis, nativeManifest, nativeRoot;
+let f, web, wc, nc, nativeGenesis, nativeManifest, nativeRoot, webSocket;
 let bridgeV1Dir, bridgeSecret, bridgeQueues, bridgeAckPath;
 const nativeAccount = 'native_android';
 console.log(JSON.stringify({ ready: true }));
@@ -107,6 +108,8 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       nativeRoot = legacyRoot(request.publicKey);
       f = await fixture({ dataDir, storageSecret: randomBytes(32).toString('hex'),
         legacyUsers: new Map([[nativeAccount, { publicKey: request.publicKey, googleSub: 'synthetic-native' }]]) });
+      f.io.engine.opts.pingInterval = 1200;
+      f.io.engine.opts.pingTimeout = 800;
       web = await identity('native_web');
       wc = await f.login('synthetic-web');
       nc = await f.login('synthetic-native');
@@ -119,6 +122,31 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     } else if (request.action === 'accept-native') {
       nativeGenesis = request.genesis; nativeManifest = request.manifest;
       result = { accepted: true };
+    } else if (request.action === 'web-realtime') {
+      webSocket = io(f.origin, { autoConnect: false, reconnection: false, transports: ['websocket'],
+        extraHeaders: { Cookie: wc }, auth: await proof(f, web, wc, 'socket') });
+      await new Promise((resolve, reject) => {
+        webSocket.once('connect', resolve);
+        webSocket.once('connect_error', reject);
+        webSocket.connect();
+      });
+      result = { connected: true };
+    } else if (request.action === 'web-typing') {
+      webSocket.emit('typing', { peer: nativeAccount });
+      result = { sent: true };
+    } else if (request.action === 'invalidate-native-session') {
+      const relaySocket = [...f.io.sockets.sockets.values()].find(s => s.data.account === nativeAccount);
+      if (!relaySocket) throw Error('Native socket not connected');
+      await f.request('/api/logout', {}, 'shade-alpha=' + relaySocket.data.sid);
+      result = { disconnected: true };
+    } else if (request.action === 'heartbeat-loss') {
+      const relaySocket = [...f.io.sockets.sockets.values()].find(s => s.data.account === nativeAccount);
+      if (!relaySocket) throw Error('Native socket not connected');
+      // Keep TCP open and drop traffic to emulate a half-open radio handoff.
+      relaySocket.conn.transport.send = () => {};
+      result = { isolated: true };
+    } else if (request.action === 'realtime-count') {
+      result = { native: [...f.io.sockets.sockets.values()].filter(s => s.data.account === nativeAccount).length };
     } else if (request.action === 'web-gift-native') {
       const gift = await stickers(f, web, wc, 'POST', '/stickers/gift', {
         toUsername: nativeAccount, stickerId: 'flowers', note: 'Test gift', requestId: randomBytes(16).toString('hex')
@@ -184,4 +212,5 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     console.log(JSON.stringify({ ok: false, error: error.message }));
   }
 }
+webSocket?.disconnect();
 await f?.close();

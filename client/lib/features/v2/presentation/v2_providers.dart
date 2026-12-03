@@ -410,8 +410,9 @@ class V2ConversationNotifier extends StateNotifier<V2ConversationState> {
     _typingSub = _sync.typing.listen((event) {
       if (event.account != peer || _disposed) return;
       _typingTimer?.cancel();
-      state = state.copyWith(peerTyping: true);
       final left = event.until - DateTime.now().millisecondsSinceEpoch;
+      state = state.copyWith(peerTyping: left > 0);
+      if (left <= 0) return;
       _typingTimer = Timer(Duration(milliseconds: left.clamp(0, 10000)), () {
         if (!_disposed) state = state.copyWith(peerTyping: false);
       });
