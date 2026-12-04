@@ -5,10 +5,10 @@ import 'package:flutter/material.dart';
 import '../theme/shade_theme.dart';
 import 'shade_motion.dart';
 
-/// The graphite tint and rim establish depth even over pure OLED black.
+/// Graphite tint, reflected light and the silver edge of a glass surface.
 abstract final class ShadeGlass {
-  static const rim = Color(0x28FFFFFF);
-  static const focusedRim = Color(0x55FFFFFF);
+  static const rim = Color(0x37DDE7F6);
+  static const focusedRim = Color(0x77DFEAFA);
 
   static BoxDecoration graphite(BorderRadius radius,
           {Color border = rim, bool light = false, bool frosted = true}) =>
@@ -25,28 +25,15 @@ abstract final class ShadeGlass {
             ? null
             : const [
                 BoxShadow(
-                    color: Color(0x3D000000),
-                    blurRadius: 22,
-                    offset: Offset(0, 7))
+                    color: Color(0x51000000),
+                    blurRadius: 20,
+                    offset: Offset(0, 8))
               ],
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: const [0, .28, 1],
-          colors: light
-              ? const [Color(0xEBFFFFFF), Color(0xD9F9FAFC), Color(0xE0EFF1F4)]
-              : frosted
-                  ? const [
-                      Color(0x72393B42),
-                      Color(0x7814161D),
-                      Color(0x94101216)
-                    ]
-                  : const [
-                      Color(0x72353840),
-                      Color(0x7B1C1D22),
-                      Color(0x8B131419)
-                    ],
-        ),
+        color: light
+            ? const Color(0xDDF4F6F9)
+            : frosted
+                ? const Color(0x98282A30)
+                : const Color(0x762B2D33),
       );
 
   static Future<T?> showSheet<T>(
@@ -88,10 +75,15 @@ abstract final class ShadeGlass {
 /// Local frosting. Dense lists use the same material without extra blur layers.
 class ShadeFrosted extends StatelessWidget {
   const ShadeFrosted(
-      {super.key, required this.child, this.radius = 18, this.blur = false});
+      {super.key,
+      required this.child,
+      this.radius = 18,
+      this.blur = false,
+      this.blendMode = BlendMode.srcOver});
   final Widget child;
   final double radius;
   final bool blur;
+  final BlendMode blendMode;
 
   @override
   Widget build(BuildContext context) {
@@ -102,20 +94,20 @@ class ShadeFrosted extends StatelessWidget {
     final surface = DecoratedBox(
       decoration: decoration.copyWith(boxShadow: const []),
       child: Stack(fit: StackFit.passthrough, children: [
-        if (blur && !light)
+        if (blur)
           Positioned.fill(
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: corners,
-                  gradient: const LinearGradient(
+                  gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    stops: [0, .29, 1],
+                    stops: const [0, .32, 1],
                     colors: [
-                      Color(0x16E4E9F8),
+                      light ? const Color(0x50FFFFFF) : const Color(0x2FE4E9F8),
                       Colors.transparent,
-                      Color(0x08151923)
+                      const Color(0x10151923)
                     ],
                   ),
                 ),
@@ -133,7 +125,8 @@ class ShadeFrosted extends StatelessWidget {
           : ClipRRect(
               borderRadius: corners,
               child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 17, sigmaY: 17),
+                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                blendMode: blendMode,
                 child: surface,
               ),
             ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import '../data/chat_connections.dart';
 import 'shade_connection.dart';
@@ -18,14 +19,24 @@ class ShadeChatsAppBar extends StatelessWidget {
   Widget build(BuildContext context) => SliverAppBar(
         pinned: true,
         primary: false,
-        backgroundColor: context.shadeColor(ShadeColors.black),
+        backgroundColor: context.shadeColor(ShadeColors.chatListCanvas),
         surfaceTintColor: Colors.transparent,
         toolbarHeight: 44,
         titleSpacing: 18,
-        title: const Row(mainAxisSize: MainAxisSize.min, children: [
-          ShadeLogo(size: 22),
-          SizedBox(width: 9),
-          Flexible(
+        title: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: context.shadeColor(ShadeColors.surfaceElevated),
+              borderRadius: BorderRadius.circular(9),
+              border:
+                  Border.all(color: context.shadeColor(ShadeColors.greyBorder)),
+            ),
+            child: const Center(child: ShadeLogo(size: 22)),
+          ),
+          const SizedBox(width: 9),
+          const Flexible(
               child: Text(
             'SHADE',
             maxLines: 1,
@@ -43,21 +54,17 @@ class ShadeChatsHeader extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.onQueryChanged,
-    required this.filter,
-    required this.onFilterChanged,
   });
 
-  final ShadeChatFilter filter;
   final TextEditingController controller;
   final FocusNode focusNode;
   final ValueChanged<String> onQueryChanged;
-  final ValueChanged<ShadeChatFilter> onFilterChanged;
 
   @override
   Widget build(BuildContext context) {
     final duration = ShadeMotion.duration(context, 200);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 3, 18, 4),
+      padding: const EdgeInsets.fromLTRB(18, 7, 18, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Сообщения',
             style: TextStyle(
@@ -65,101 +72,126 @@ class ShadeChatsHeader extends StatelessWidget {
                 height: 1.12,
                 fontWeight: FontWeight.w700,
                 letterSpacing: -.55)),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         _searchField(context, duration),
-        const SizedBox(height: 3),
-        Wrap(spacing: 6, children: [
-          for (final option in ShadeChatFilter.values) _filter(context, option),
-        ]),
       ]),
     );
   }
 
   Widget _searchField(BuildContext context, Duration duration) {
     final radius = BorderRadius.circular(11);
-    return ListenableBuilder(
-      listenable: focusNode,
-      builder: (context, child) => AnimatedContainer(
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: context.shadeColor(ShadeColors.surfaceCard),
-          borderRadius: radius,
-          border: Border.all(
-            color: focusNode.hasFocus
-                ? context.shadeColor(ShadeColors.textMuted)
-                : context.shadeColor(ShadeColors.greyBorder),
+    return ShadeFrosted(
+        radius: 13,
+        blur: true,
+        child: ListenableBuilder(
+          listenable: focusNode,
+          builder: (context, child) => AnimatedContainer(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(
+                color: focusNode.hasFocus
+                    ? context.shadeAccent.withValues(alpha: .64)
+                    : Colors.transparent,
+              ),
+            ),
+            child: child,
           ),
-        ),
-        child: child,
-      ),
-      child: TextField(
-        key: const Key('v2-chat-search'),
-        controller: controller,
-        focusNode: focusNode,
-        onChanged: onQueryChanged,
-        textInputAction: TextInputAction.search,
-        style: TextStyle(
-            fontSize: 14, color: context.shadeColor(ShadeColors.textPrimary)),
-        decoration: InputDecoration(
-          hintText: 'Поиск в переписках',
-          hintStyle: const TextStyle(color: Color(0xFF99999F)),
-          filled: false,
-          isDense: true,
-          prefixIcon: const Icon(Icons.search_rounded,
-              size: 17, color: Color(0xFF99999F)),
-          prefixIconConstraints: const BoxConstraints(minWidth: 36),
-          contentPadding:
-              const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          suffixIconConstraints: const BoxConstraints(),
-          suffixIcon: ValueListenableBuilder<TextEditingValue>(
-            valueListenable: controller,
-            builder: (context, value, _) => value.text.isEmpty
-                ? const SizedBox.shrink()
-                : IconButton(
-                    tooltip: 'Очистить поиск',
-                    constraints:
-                        const BoxConstraints(minWidth: 40, minHeight: 38),
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    onPressed: () {
-                      controller.clear();
-                      onQueryChanged('');
-                    },
-                  ),
+          child: TextField(
+            key: const Key('v2-chat-search'),
+            controller: controller,
+            focusNode: focusNode,
+            onChanged: onQueryChanged,
+            textInputAction: TextInputAction.search,
+            style: TextStyle(
+                fontSize: 14,
+                color: context.shadeColor(ShadeColors.textPrimary)),
+            decoration: InputDecoration(
+              hintText: 'Поиск в переписках',
+              hintStyle: TextStyle(
+                  color: context.shadeColor(ShadeColors.textSecondary)),
+              filled: false,
+              isDense: true,
+              prefixIcon: Icon(Icons.search_rounded,
+                  size: 18,
+                  color: context.shadeColor(ShadeColors.textSecondary)),
+              prefixIconConstraints: const BoxConstraints(minWidth: 40),
+              contentPadding:
+                  const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              suffixIconConstraints: const BoxConstraints(),
+              suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: controller,
+                builder: (context, value, _) => value.text.isEmpty
+                    ? const SizedBox.shrink()
+                    : IconButton(
+                        tooltip: 'Очистить поиск',
+                        constraints:
+                            const BoxConstraints(minWidth: 40, minHeight: 38),
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () {
+                          controller.clear();
+                          onQueryChanged('');
+                        },
+                      ),
+              ),
+            ),
           ),
-        ),
-      ),
-    );
+        ));
   }
+}
 
-  Widget _filter(BuildContext context, ShadeChatFilter option) {
-    final selected = filter == option;
-    return ChoiceChip(
-      key: ValueKey('shade-chat-filter-${option.name}'),
-      label: Text(option.label),
-      selected: selected,
-      showCheckmark: false,
-      visualDensity: VisualDensity.compact,
-      labelStyle: TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-        color: context.shadeColor(
-            selected ? ShadeColors.black : ShadeColors.textSecondary),
+/// Keeps the scroll content behind the dock while reserving enough room for
+/// the last row to clear the whole compose button at the end of the list.
+class ShadeChatListLayout extends StatelessWidget {
+  const ShadeChatListLayout({
+    super.key,
+    required this.scrollKey,
+    required this.keyboardOpen,
+    required this.slivers,
+    required this.onCompose,
+  });
+
+  final Key scrollKey;
+  final bool keyboardOpen;
+  final List<Widget> slivers;
+  final VoidCallback onCompose;
+
+  @override
+  Widget build(BuildContext context) {
+    // An extending Scaffold supplies the measured height of its bottom bar
+    // here, including its SafeArea. Without a dock this is the system inset.
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    return ColoredBox(
+      color: context.shadeColor(ShadeColors.chatListCanvas),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: CustomScrollView(
+              key: scrollKey,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                ...slivers,
+                const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              ],
+            ),
+          ),
+          if (!keyboardOpen) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 5, 16, 7),
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: ShadeComposeButton(onPressed: onCompose),
+              ),
+            ),
+            SizedBox(height: bottom),
+          ],
+        ],
       ),
-      selectedColor: context.shadeColor(ShadeColors.textPrimary),
-      backgroundColor: context.shadeColor(ShadeColors.black),
-      side: BorderSide(
-          color: context.shadeColor(
-              selected ? ShadeColors.textPrimary : ShadeColors.greyBorder)),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      onSelected: (active) {
-        if (!active) return;
-        ShadeMotion.selection(context);
-        onFilterChanged(option);
-      },
     );
   }
 }
@@ -168,10 +200,11 @@ class ShadeComposeButton extends StatelessWidget {
   const ShadeComposeButton({super.key, required this.onPressed});
 
   final VoidCallback onPressed;
+  static const size = 48.0;
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
-        dimension: 48,
+        dimension: size,
         child: ShadeTapScale(
           child: ShadeFrosted(
               blur: true,
@@ -183,7 +216,7 @@ class ShadeComposeButton extends StatelessWidget {
                 elevation: 0,
                 highlightElevation: 0,
                 backgroundColor: Colors.transparent,
-                foregroundColor: context.shadeColor(ShadeColors.textPrimary),
+                foregroundColor: context.shadeAccent,
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16)),
                 onPressed: onPressed,
@@ -210,6 +243,9 @@ class ShadeChatRow extends StatelessWidget {
     this.pinned = false,
     this.favorite = false,
     this.onAction,
+    this.mediaMime,
+    this.thumbnailKey,
+    this.loadThumbnail,
   });
 
   final String title, preview;
@@ -223,121 +259,173 @@ class ShadeChatRow extends StatelessWidget {
   final ChatConnection? connection;
   final bool pinned, favorite;
   final ValueChanged<ShadeChatAction>? onAction;
+  final String? mediaMime;
+  final Object? thumbnailKey;
+  final Future<Uint8List?> Function()? loadThumbnail;
 
   @override
   Widget build(BuildContext context) {
     final unread = unreadCount > 0;
+    final accent = context.shadeAccent;
     final statusIcon = _statusIcon(context, status);
+    final sentAt = time != null && time! > 0 && time! <= 8640000000000000
+        ? DateTime.fromMillisecondsSinceEpoch(time!)
+        : null;
+    final mediaIcon = switch (mediaMime?.split('/').first) {
+      'audio' => Icons.mic_none_rounded,
+      'video' => Icons.play_arrow_rounded,
+      'image' => Icons.photo_outlined,
+      _ => null,
+    };
     return Material(
       color: selected
-          ? context.shadeColor(ShadeColors.surfaceCard)
+          ? context.shadeColor(ShadeColors.surfaceElevated)
           : Colors.transparent,
       child: InkWell(
+        overlayColor: WidgetStateProperty.resolveWith((states) =>
+            accent.withValues(
+                alpha: states.contains(WidgetState.pressed) ? .13 : .07)),
         onTap: onOpen,
         onLongPress: onAction == null ? null : () => _menu(context),
         onSecondaryTapUp: onAction == null
             ? null
             : (event) => _menu(context, event.globalPosition),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 56),
+          constraints: const BoxConstraints(minHeight: 70),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(children: [
               avatar,
               const SizedBox(width: 12),
               Expanded(
-                  child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Expanded(child: Row(children: [
-                      Flexible(child: Text(title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 15,
-                                color:
-                                    context.shadeColor(ShadeColors.textPrimary),
-                                fontWeight: unread
-                                    ? FontWeight.w700
-                                    : FontWeight.w600))),
-                    if (connection case final value?)
-                      Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 6, end: 5),
-                        child: ShadeConnectionBadge(value: value),
+                  child: Container(
+                      decoration: BoxDecoration(
+                        border: Border(
+                            bottom: BorderSide(
+                          color: context
+                              .shadeColor(ShadeColors.greyBorder)
+                              .withValues(alpha: .10),
+                          width: .5,
+                        )),
                       ),
-                    ])),
-                    if (pinned || favorite)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 5),
-                        child: Icon(
-                            pinned
-                                ? Icons.push_pin_outlined
-                                : Icons.star_border_rounded,
-                            semanticLabel:
-                                pinned ? 'Закреплён' : 'Избранный чат',
-                            size: 13,
-                            color: context.shadeColor(ShadeColors.textMuted)),
-                      ),
-                    if (time != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        _formatTime(context, time!),
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: unread
-                              ? context.shadeColor(ShadeColors.textPrimary)
-                              : context.shadeColor(ShadeColors.textMuted),
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ]),
-                  const SizedBox(height: 2),
-                  Row(children: [
-                    if (statusIcon != null) ...[
-                      statusIcon,
-                      const SizedBox(width: 5)
-                    ],
-                    if (!confirmed) ...[
-                      Tooltip(
-                        message: 'Код безопасности пока не сверен',
-                        child: Icon(Icons.gpp_maybe_outlined,
-                            size: 14,
-                            color: context.shadeColor(ShadeColors.textMuted)),
-                      ),
-                      const SizedBox(width: 5),
-                    ],
-                    Expanded(
-                        child: ShadeChatPreview(
-                            expiresAt: typingUntil,
-                            child: Text(preview,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: 13,
-                                    color: unread
-                                        ? context
-                                            .shadeColor(ShadeColors.textPrimary)
-                                        : context.shadeColor(
-                                            ShadeColors.textSecondary))))),
-                    if (unread)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: Badge(
-                          backgroundColor:
-                              context.shadeColor(ShadeColors.textPrimary),
-                          textColor: context.shadeColor(ShadeColors.black),
-                          textStyle: const TextStyle(
-                              fontSize: 10, fontWeight: FontWeight.w700),
-                          label: Text(unreadCount > 99 ? '99+' : '$unreadCount',
-                              semanticsLabel: '$unreadCount непрочитанных'),
-                        ),
-                      ),
-                  ]),
-                ],
-              )),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            Expanded(
+                                child: Row(children: [
+                              Flexible(
+                                  child: Text(title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 16,
+                                          color: context.shadeColor(
+                                              ShadeColors.textPrimary),
+                                          fontWeight: unread
+                                              ? FontWeight.w700
+                                              : FontWeight.w600))),
+                              if (connection case final value?)
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(
+                                      start: 6, end: 5),
+                                  child: ShadeConnectionBadge(value: value),
+                                ),
+                            ])),
+                            if (pinned || favorite)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 5),
+                                child: Icon(
+                                    pinned
+                                        ? Icons.push_pin_outlined
+                                        : Icons.star_border_rounded,
+                                    semanticLabel:
+                                        pinned ? 'Закреплён' : 'Избранный чат',
+                                    size: 13,
+                                    color: context
+                                        .shadeColor(ShadeColors.textMuted)),
+                              ),
+                            if (sentAt != null) ...[
+                              const SizedBox(width: 6),
+                              if (statusIcon != null) ...[
+                                statusIcon,
+                                const SizedBox(width: 4)
+                              ],
+                              Tooltip(
+                                message:
+                                    '${MaterialLocalizations.of(context).formatFullDate(sentAt)}, ${_clock(context, sentAt)}',
+                                child: Text(
+                                  _formatTime(context, sentAt),
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: context
+                                        .shadeColor(ShadeColors.textMuted),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ]),
+                          const SizedBox(height: 5),
+                          Row(children: [
+                            if (!confirmed) ...[
+                              Tooltip(
+                                message: 'Код безопасности пока не сверен',
+                                child: Icon(Icons.gpp_maybe_outlined,
+                                    size: 14,
+                                    color: context
+                                        .shadeColor(ShadeColors.textMuted)),
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            Expanded(
+                                child: ShadeChatPreview(
+                                    expiresAt: typingUntil,
+                                    child: Row(children: [
+                                      if (mediaIcon != null) ...[
+                                        _ChatMediaPreview(
+                                          key: ValueKey(thumbnailKey),
+                                          icon: mediaIcon,
+                                          load: loadThumbnail,
+                                        ),
+                                        const SizedBox(width: 5),
+                                      ],
+                                      Expanded(
+                                          child: Text(preview,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                  fontSize: 13,
+                                                  color: mediaIcon != null
+                                                      ? accent
+                                                      : context.shadeColor(unread
+                                                          ? ShadeColors
+                                                              .textPrimary
+                                                          : ShadeColors
+                                                              .textSecondary)))),
+                                    ]))),
+                            if (unread)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 8),
+                                child: Badge(
+                                  backgroundColor: const Color(0xFFBBC1CA),
+                                  textColor: const Color(0xFF22262C),
+                                  textStyle: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700),
+                                  label: Text(
+                                      unreadCount > 99 ? '99+' : '$unreadCount',
+                                      semanticsLabel:
+                                          '$unreadCount непрочитанных'),
+                                ),
+                              ),
+                          ]),
+                        ],
+                      ))),
             ]),
           ),
         ),
@@ -354,6 +442,7 @@ class ShadeChatRow extends StatelessWidget {
         row.localToGlobal(Offset(row.size.width - 18, row.size.height)));
     final action = await showMenu<ShadeChatAction>(
       context: context,
+      color: context.shadeColor(ShadeColors.surfaceElevated),
       position: RelativeRect.fromSize(origin & Size.zero, overlay.size),
       items: [
         PopupMenuItem(
@@ -386,24 +475,75 @@ class ShadeChatRow extends StatelessWidget {
         child: Icon(icon,
             size: 14,
             color: status == 'read'
-                ? context.shadeColor(ShadeColors.textPrimary)
+                ? context.shadeAccent
                 : context.shadeColor(ShadeColors.textMuted)));
   }
 
-  static String _formatTime(BuildContext context, int ms) {
-    final time = DateTime.fromMillisecondsSinceEpoch(ms);
-    final now = DateTime.now();
-    if (DateUtils.isSameDay(time, now)) {
-      return MaterialLocalizations.of(context).formatTimeOfDay(
+  static String _clock(BuildContext context, DateTime time) =>
+      MaterialLocalizations.of(context).formatTimeOfDay(
         TimeOfDay.fromDateTime(time),
         alwaysUse24HourFormat: true,
       );
+
+  static String _formatTime(BuildContext context, DateTime time) {
+    final now = DateTime.now();
+    if (DateUtils.isSameDay(time, now)) {
+      return _clock(context, time);
     }
     final day = time.day.toString().padLeft(2, '0');
     final month = time.month.toString().padLeft(2, '0');
     if (time.year == now.year) return '$day.$month';
     return '$day.$month.${(time.year % 100).toString().padLeft(2, '0')}';
   }
+}
+
+class _ChatMediaPreview extends StatefulWidget {
+  const _ChatMediaPreview({super.key, required this.icon, this.load});
+
+  final IconData icon;
+  final Future<Uint8List?> Function()? load;
+
+  @override
+  State<_ChatMediaPreview> createState() => _ChatMediaPreviewState();
+}
+
+class _ChatMediaPreviewState extends State<_ChatMediaPreview> {
+  late final Future<Uint8List?>? thumbnail =
+      widget.load == null ? null : Future.microtask(_loadThumbnail);
+
+  Future<Uint8List?> _loadThumbnail() async {
+    try {
+      final bytes = await widget.load!();
+      return mounted && bytes != null && bytes.isNotEmpty ? bytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+        child: FutureBuilder<Uint8List?>(
+          future: thumbnail,
+          builder: (_, snapshot) {
+            final fallback =
+                Icon(widget.icon, size: 16, color: context.shadeAccent);
+            final bytes = snapshot.data;
+            if (thumbnail == null) return fallback;
+            return SizedBox.square(
+              dimension: 20,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: bytes == null
+                    ? fallback
+                    : Image.memory(bytes,
+                        fit: BoxFit.cover,
+                        cacheWidth: 64,
+                        errorBuilder: (_, __, ___) => fallback),
+              ),
+            );
+          },
+        ),
+      );
 }
 
 class ShadeChatPreview extends StatefulWidget {

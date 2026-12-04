@@ -9,7 +9,8 @@ import { createDeviceBinding, unlockDeviceBinding, platformAuthenticatorAvailabl
 const root = document.querySelector('#root'), dialog = document.querySelector('#dialog');
 window.shadeApplyAppearance = light => {
   document.documentElement.dataset.shadeAppearance = light ? 'light' : 'dark';
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#ffffff' : '#000000');
+  const canvas = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim();
+  if (canvas) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', canvas);
 };
 try { window.shadeApplyAppearance(localStorage.getItem('flutter.shade.appearance.light') === 'true'); } catch {}
 const client = new AlphaClient();

@@ -2,14 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Monochrome brand palette. Legacy accent names remain for API compatibility.
+/// Graphite Frost surfaces, text and default accent.
 class ShadeColors {
-  static const Color black = Color(0xFF000000);
-  static const Color surfaceDark = Color(0xFF0B0B0D);
-  static const Color incomingBubble = Color(0xFF1B1B1D);
-  static const Color surfaceCard = Color(0xFF111113);
-  static const Color surfaceElevated = Color(0xFF1C1C1F);
-  static const Color greyBorder = Color(0xFF29292D);
+  static const Color background = Color(0xFF18181A);
+  static const Color black = background;
+  static const Color chatListCanvas = Color(0xFF121215);
+  static const Color surfaceDark = Color(0xFF1D1D20);
+  static const Color incomingBubble = Color(0xFF252528);
+  static const Color surfaceCard = Color(0xFF222225);
+  static const Color surfaceElevated = Color(0xFF2C2C31);
+  static const Color surfaceActive = Color(0xFF3B3B42);
+  static const Color greyBorder = Color(0x27DDE4EF);
+  static const Color accent = Color(0xFFBBCFE7);
+  static const Color lightAccent = Color(0xFF486486);
 
   static const Color violet = Color(0xFFDEDEDE);
   static const Color violetLight = Color(0xFFF2F2F2);
@@ -18,8 +23,8 @@ class ShadeColors {
   static const Color cyan = Color(0xFFC9C9C9);
   static const Color cyanLight = Color(0xFFE6E6E6);
 
-  static const Color textPrimary = Color(0xFFF5F5F7);
-  static const Color textSecondary = Color(0xFF9C9CA3);
+  static const Color textPrimary = Color(0xFFF3F3F4);
+  static const Color textSecondary = Color(0xFFA0A0A5);
   static const Color textMuted = Color(0xFF8E8E93);
 
   static const Color greenAccent = Color(0xFFBDBDBD);
@@ -28,14 +33,17 @@ class ShadeColors {
 extension ShadeThemeColors on BuildContext {
   Color shadeColor(Color dark) =>
       Theme.of(this).brightness == Brightness.light ? _lightTone(dark) : dark;
+  Color get shadeAccent => Theme.of(this).colorScheme.secondary;
 }
 
 Color _lightTone(Color dark) => switch (dark) {
       ShadeColors.black => Colors.white,
+      ShadeColors.chatListCanvas => Colors.white,
       ShadeColors.surfaceDark => const Color(0xFFF7F7F8),
       ShadeColors.incomingBubble => const Color(0xFFF0F2F4),
       ShadeColors.surfaceCard => const Color(0xFFF3F4F5),
       ShadeColors.surfaceElevated => const Color(0xFFE8EAEC),
+      ShadeColors.surfaceActive => const Color(0xFFDCE3EB),
       ShadeColors.greyBorder => const Color(0xFFD5D8DD),
       ShadeColors.textPrimary => const Color(0xFF17191D),
       ShadeColors.textSecondary => const Color(0xFF4C535D),
@@ -79,14 +87,14 @@ class ShadeAppearanceTile extends StatelessWidget {
       );
 }
 
-ThemeData buildShadeLightTheme() {
+ThemeData buildShadeLightTheme({Color accent = ShadeColors.lightAccent}) {
   final dark = buildShadeTheme();
   final scheme = ColorScheme.light(
     primary: _lightTone(ShadeColors.textPrimary),
     onPrimary: Colors.white,
     primaryContainer: _lightTone(ShadeColors.surfaceElevated),
     onPrimaryContainer: _lightTone(ShadeColors.textPrimary),
-    secondary: _lightTone(ShadeColors.cyan),
+    secondary: accent,
     surface: Colors.white,
     surfaceContainerHighest: _lightTone(ShadeColors.surfaceElevated),
     onSurface: _lightTone(ShadeColors.textPrimary),
@@ -147,7 +155,7 @@ ThemeData buildShadeLightTheme() {
   );
 }
 
-ThemeData buildShadeTheme() {
+ThemeData buildShadeTheme({Color accent = ShadeColors.accent}) {
   final base = ThemeData(
       brightness: Brightness.dark, useMaterial3: true, fontFamily: 'Roboto');
 
@@ -156,8 +164,8 @@ ThemeData buildShadeTheme() {
     onPrimary: ShadeColors.black,
     primaryContainer: ShadeColors.violetDark,
     onPrimaryContainer: ShadeColors.violetLight,
-    secondary: ShadeColors.cyan,
-    onSecondary: Colors.white,
+    secondary: accent,
+    onSecondary: ShadeColors.background,
     surface: ShadeColors.black,
     onSurface: ShadeColors.textPrimary,
     surfaceContainerHighest: ShadeColors.surfaceElevated,
@@ -179,6 +187,7 @@ ThemeData buildShadeTheme() {
       toolbarHeight: 72,
       scrolledUnderElevation: 0,
       surfaceTintColor: Colors.transparent,
+      systemOverlayStyle: SystemUiOverlayStyle.light,
       centerTitle: false,
       titleTextStyle: TextStyle(
         fontFamily: 'Roboto',

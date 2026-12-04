@@ -11,6 +11,65 @@ import 'package:shade/features/profile/presentation/shade_social_profile.dart';
 import 'package:shade/features/web/presentation/alpha_controller.dart';
 
 void main() {
+  testWidgets('PWA chat rows, message date and scroll clearance at 320 px',
+      (tester) async {
+    final view = tester.view;
+    view.physicalSize = const Size(320, 620);
+    view.devicePixelRatio = 1;
+    view.padding = const FakeViewPadding(bottom: 25);
+    view.viewPadding = view.padding;
+    addTearDown(view.resetPhysicalSize);
+    addTearDown(view.resetDevicePixelRatio);
+    addTearDown(view.resetPadding);
+    addTearDown(view.resetViewPadding);
+    addTearDown(view.resetViewInsets);
+    final controller = AlphaController((_, __) async => null);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day, 8, 41);
+    controller.apply({
+      'account': 'alice',
+      'connected': true,
+      'peers': [for (var index = 0; index < 24; index++)
+        {'account': 'peer_$index', 'pinned': true}],
+      'messages': [for (var index = 0; index < 24; index++)
+        {'ref': 'm$index', 'from': 'peer_$index', 'to': 'alice',
+          'text': 'Сообщение $index', 'status': 'received',
+          'createdAt': today.subtract(Duration(days: index)).millisecondsSinceEpoch}],
+    });
+    await tester.pumpWidget(ShadeAlphaApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(find.text('Непрочитанные'), findsNothing);
+    expect(find.text('Избранные'), findsNothing);
+    expect(find.text('08:41'), findsOneWidget);
+    final first = find.byKey(const ValueKey('peer_0'));
+    expect(tester.getSize(first).height, 70);
+    final scroll = find.byKey(const PageStorageKey('web-chats-scroll'));
+    final button = find.byKey(const ValueKey('v2-compose'));
+    expect(tester.getBottomLeft(scroll).dy,
+        lessThan(tester.getTopLeft(button).dy));
+    final position = tester.state<ScrollableState>(
+        find.descendant(of: scroll, matching: find.byType(Scrollable)).first)
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final last = find.byKey(const ValueKey('peer_23'));
+    expect(last.hitTestable(), findsOneWidget);
+    expect(tester.getTopLeft(last).dy,
+        greaterThanOrEqualTo(tester.getTopLeft(scroll).dy));
+    expect(tester.getBottomLeft(last).dy,
+        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy));
+    expect(tester.getBottomLeft(button).dy,
+        lessThan(tester.getTopLeft(find.byType(ShadeTabDock)).dy));
+
+    view.viewInsets = const FakeViewPadding(bottom: 240);
+    await tester.pumpAndSettle();
+    expect(button, findsNothing);
+    expect(find.byType(ShadeTabDock), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   testWidgets('Connection expires at the server deadline even while offline',
       (tester) async {
     var online = true;
@@ -83,14 +142,11 @@ void main() {
     await tester.tap(find.byTooltip('Очистить поиск'));
     await tester.pumpAndSettle();
     FocusManager.instance.primaryFocus?.unfocus();
-    Finder filter(String name) =>
-        find.byKey(ValueKey('shade-chat-filter-$name'));
     Finder tab(String label) => find.descendant(
         of: find.byType(ShadeTabDock), matching: find.text(label));
-    await tester.tap(filter('unread'));
-    await tester.pumpAndSettle();
     expect(find.text('Боб'), findsOneWidget);
-    expect(find.text('Чарли'), findsNothing);
+    expect(find.text('Чарли'), findsOneWidget);
+    expect(find.text('Непрочитанные'), findsNothing);
     await tester.tap(tab('Поиск'));
     await tester.pumpAndSettle();
     expect(find.text('Глобальный поиск в разработке'), findsOneWidget);
@@ -99,22 +155,20 @@ void main() {
     expect(find.text('Социальные события в разработке'), findsOneWidget);
     await tester.tap(tab('Чаты'));
     await tester.pumpAndSettle();
-    expect(find.text('Чарли'), findsNothing);
+    expect(find.text('Чарли'), findsOneWidget);
 
     await tester.longPress(find.text('Боб'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Добавить в избранные'));
     await tester.pumpAndSettle();
-    await tester.tap(filter('favorites'));
-    await tester.pumpAndSettle();
     expect(find.text('Боб'), findsOneWidget);
-    expect(find.text('Избранное'), findsNothing);
+    expect(find.text('Избранное'), findsOneWidget);
+    expect(find.text('Избранные'), findsNothing);
+    expect(find.byIcon(Icons.star_border_rounded), findsOneWidget);
 
     await tester.longPress(find.text('Боб'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Закрепить чат'));
-    await tester.pumpAndSettle();
-    await tester.tap(filter('all'));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('Боб')).dy,
         lessThan(tester.getTopLeft(find.text('Чарли')).dy));

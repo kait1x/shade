@@ -421,6 +421,8 @@ void main() {
     final scroll = find.byKey(const PageStorageKey('v2-chats-scroll'));
     final dock = find.byType(ShadeTabDock);
     expect(tester.getSize(button), const Size(48, 48));
+    expect(tester.getBottomLeft(scroll).dy,
+        lessThan(tester.getTopLeft(button).dy));
     expect(
         tester.getBottomLeft(button).dy, lessThan(tester.getTopLeft(dock).dy));
     expect(tester.getBottomLeft(dock).dy, lessThanOrEqualTo(630));
@@ -447,8 +449,15 @@ void main() {
             .descendant(of: scroll, matching: find.byType(Scrollable))
             .first);
     await tester.pumpAndSettle();
-    expect(tester.getCenter(bottomPeer).dy,
-        lessThan(tester.getTopLeft(button).dy));
+    final position = tester.state<ScrollableState>(
+        find.descendant(of: scroll, matching: find.byType(Scrollable)).first)
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(bottomPeer).dy,
+        greaterThanOrEqualTo(tester.getTopLeft(scroll).dy));
+    expect(tester.getBottomLeft(bottomPeer).dy,
+        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy));
     expect(bottomPeer.hitTestable(), findsOneWidget);
     await tester.drag(scroll, const Offset(0, 180));
     await tester.pumpAndSettle();
@@ -716,11 +725,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Добавить в избранные'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('shade-chat-filter-favorites')));
-    await tester.pumpAndSettle();
     expect(find.text('@native_web'), findsOneWidget);
-    expect(find.text('Избранное'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('shade-chat-filter-all')));
+    expect(find.text('@queued_peer'), findsOneWidget);
+    expect(find.text('Избранные'), findsNothing);
+    expect(find.text('Избранное'), findsOneWidget);
+    expect(find.byIcon(Icons.star_border_rounded), findsOneWidget);
     // «Избранное» ищется по названию.
     await tester.enterText(find.byKey(const Key('v2-chat-search')), 'избран');
     await tester.pumpAndSettle();

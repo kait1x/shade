@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
+import 'package:shade/core/theme/shade_theme.dart';
 import 'avatar_frame.dart';
 import 'local_avatar_stub.dart' if (dart.library.io) 'local_avatar_native.dart'
     as local;
@@ -30,11 +31,14 @@ class AvatarView extends StatelessWidget {
   Widget build(BuildContext context) {
     final trimmed = name.trim();
     final fallback = ColoredBox(
-        color: const Color(0xFF202023),
+        color: saved
+            ? Color.alphaBlend(context.shadeAccent.withValues(alpha: .14),
+                context.shadeColor(ShadeColors.surfaceElevated))
+            : context.shadeColor(ShadeColors.surfaceElevated),
         child: Center(
             child: saved
                 ? Icon(Icons.bookmark_rounded,
-                    size: size * .43, color: const Color(0xFFF5F5F7))
+                    size: size * .43, color: context.shadeAccent)
                 : Text(
                     trimmed.isEmpty
                         ? '?'
@@ -43,7 +47,7 @@ class AvatarView extends StatelessWidget {
                     style: TextStyle(
                         fontSize: size * .38,
                         fontWeight: FontWeight.w600,
-                        color: const Color(0xFFF5F5F7)))));
+                        color: context.shadeColor(ShadeColors.textPrimary)))));
     ImageProvider? provider;
     if (!saved) {
       if (image != null) {

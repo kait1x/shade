@@ -4,24 +4,6 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-enum ShadeChatFilter {
-  all('Все', 'Начните разговор', 'Найдите собеседника по никнейму.'),
-  unread('Непрочитанные', 'Всё прочитано',
-      'Здесь появятся непрочитанные переписки.'),
-  favorites('Избранные', 'Нет избранных чатов',
-      'Добавьте переписку через меню чата.');
-
-  const ShadeChatFilter(this.label, this.emptyTitle, this.emptyDescription);
-  final String label, emptyTitle, emptyDescription;
-
-  bool includes({required int unreadCount, required bool favorite}) =>
-      switch (this) {
-        all => true,
-        unread => unreadCount > 0,
-        favorites => favorite,
-      };
-}
-
 enum ShadeChatAction { pin, favorite }
 
 class ShadeChatPreferences extends ChangeNotifier {

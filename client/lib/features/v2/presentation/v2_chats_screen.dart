@@ -53,7 +53,6 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
   final _searchFocus = FocusNode();
   late final _preferences =
       ShadeChatPreferences(ref.read(v2SyncProvider)!.account);
-  ShadeChatFilter _filter = ShadeChatFilter.all;
   bool _navigating = false;
 
   @override
@@ -79,60 +78,42 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
   @override
   Widget build(BuildContext context) {
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
-      backgroundColor: context.shadeColor(ShadeColors.black),
+      backgroundColor: context.shadeColor(ShadeColors.chatListCanvas),
       body: SafeArea(
         bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
-            child: Stack(fit: StackFit.expand, children: [
-              CustomScrollView(
-                key: const PageStorageKey('v2-chats-scroll'),
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                slivers: [
-                  const ShadeChatsAppBar(),
-                  SliverToBoxAdapter(
-                    child: ShadeChatsHeader(
-                      controller: _search,
-                      focusNode: _searchFocus,
-                      onQueryChanged:
-                          ref.read(v2ChatListProvider.notifier).setQuery,
-                      filter: _filter,
-                      onFilterChanged: (filter) =>
-                          setState(() => _filter = filter),
-                    ),
+            child: ShadeChatListLayout(
+              scrollKey: const PageStorageKey('v2-chats-scroll'),
+              keyboardOpen: keyboardOpen,
+              onCompose: () => _startNewChat(context, ref),
+              slivers: [
+                const ShadeChatsAppBar(),
+                SliverToBoxAdapter(
+                  child: ShadeChatsHeader(
+                    controller: _search,
+                    focusNode: _searchFocus,
+                    onQueryChanged:
+                        ref.read(v2ChatListProvider.notifier).setQuery,
                   ),
-                  ListenableBuilder(
-                    listenable: _preferences,
-                    builder: (context, _) =>
-                        Consumer(builder: (context, ref, _) {
-                      final state = ref.watch(v2ChatListProvider);
-                      final sync = ref.watch(v2SyncProvider);
-                      return _content(
-                          state,
-                          ref.read(v2ChatListProvider.notifier),
-                          sync?.account ?? '',
-                          sync?.lastError);
-                    }),
-                  ),
-                  SliverToBoxAdapter(
-                    child:
-                        SizedBox(height: keyboardOpen ? 8 : bottomInset + 66),
-                  ),
-                ],
-              ),
-              if (!keyboardOpen)
-                PositionedDirectional(
-                  end: 16,
-                  bottom: bottomInset + 10,
-                  child: ShadeComposeButton(
-                      onPressed: () => _startNewChat(context, ref)),
                 ),
-            ]),
+                ListenableBuilder(
+                  listenable: _preferences,
+                  builder: (context, _) => Consumer(builder: (context, ref, _) {
+                    final state = ref.watch(v2ChatListProvider);
+                    final sync = ref.watch(v2SyncProvider);
+                    return _content(
+                        state,
+                        ref.read(v2ChatListProvider.notifier),
+                        sync?.account ?? '',
+                        sync?.lastError);
+                  }),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -166,11 +147,7 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
     }
     final groups = List.generate(3, (_) => <V2ChatSummary>[]);
     for (final chat in state.filtered) {
-      final unread = chat.peer == account ? 0 : chat.unread;
-      if (_filter.includes(
-          unreadCount: unread, favorite: _preferences.favorite(chat.peer))) {
-        groups[_preferences.order(chat.peer)].add(chat);
-      }
+      groups[_preferences.order(chat.peer)].add(chat);
     }
     final chats = [for (final group in groups) ...group];
     final indices = <String, int>{
@@ -199,10 +176,10 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
               : Icons.search_off_rounded,
           title: state.query.trim().isNotEmpty
               ? 'Ничего не найдено'
-              : _filter.emptyTitle,
+              : 'Начните разговор',
           description: state.query.trim().isNotEmpty
               ? 'Попробуйте другой никнейм или фрагмент сообщения.'
-              : _filter.emptyDescription,
+              : 'Найдите собеседника по никнейму.',
         ))
       else
         SliverList(
@@ -400,6 +377,8 @@ class _ChatTileState extends State<_ChatTile> {
         chat.confirmed,
         chat.lastAt,
         chat.lastText,
+        chat.lastMediaMime,
+        chat.thumbnailRef,
         chat.lastMine,
         chat.lastStatus,
         chat.unread,
@@ -443,6 +422,9 @@ class _ChatTileState extends State<_ChatTile> {
           preview: preview,
           time: chat.lastAt,
           status: chat.lastMine ? chat.lastStatus : null,
+          mediaMime: chat.lastMediaMime,
+          thumbnailKey: chat.thumbnailRef,
+          loadThumbnail: chat.loadThumbnail,
           unreadCount: isSelf ? 0 : chat.unread,
           confirmed: chat.confirmed,
           pinned: widget.pinned,
@@ -453,7 +435,7 @@ class _ChatTileState extends State<_ChatTile> {
               : ref.watch(_chatTypingProvider(chat.peer)).valueOrNull,
           avatar: AvatarView(
             name: title,
-            size: 42,
+            size: 50,
             saved: isSelf,
             image: profile?.image,
             frame: profile?.frame ?? AvatarFrame.none,

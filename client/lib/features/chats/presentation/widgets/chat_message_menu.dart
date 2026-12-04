@@ -207,21 +207,12 @@ class _GlassPanel extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final borderRadius = BorderRadius.circular(radius);
-    final light = Theme.of(context).brightness == Brightness.light;
-    return ClipRRect(
-      borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        blendMode: BlendMode.src,
-        child: DecoratedBox(
-          decoration: ShadeGlass.graphite(borderRadius, light: light),
-          child: Material(type: MaterialType.transparency, child: child),
-        ),
-      ),
+  Widget build(BuildContext context) => ShadeFrosted(
+      radius: radius,
+      blur: true,
+      blendMode: BlendMode.src,
+      child: Material(type: MaterialType.transparency, child: child),
     );
-  }
 }
 
 class _MenuPosition extends SingleChildLayoutDelegate {

@@ -91,6 +91,8 @@ class V2ChatSummary {
   final String? lastText;
   final bool lastMine;
   final bool lastIsImage;
+  final String? lastMediaMime, thumbnailRef;
+  final Future<Uint8List?> Function()? loadThumbnail;
   final String? lastStatus;
   final int pendingCount;
   final int unread;
@@ -102,6 +104,9 @@ class V2ChatSummary {
     this.lastText,
     this.lastMine = false,
     this.lastIsImage = false,
+    this.lastMediaMime,
+    this.thumbnailRef,
+    this.loadThumbnail,
     this.lastStatus,
     this.pendingCount = 0,
     this.unread = 0,
@@ -249,7 +254,8 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
   String? _lastError;
   int _retractionCursor = 0;
   final _previews = <String,
-      ({String ref, String key, String payload, String text, bool isImage})>{};
+      ({String ref, String key, String payload, String text, String? mime,
+        String? mediaId, int? parts})>{};
 
   /// Сериализация отправок: before/after-снимок outbox однозначно определяет,
   /// успел ли repository закоммитить конверт до сетевого сбоя.
@@ -404,7 +410,7 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
     return 'sent';
   }
 
-  Future<({String text, bool isImage})> _messagePreview(
+  Future<({String text, String? mime, String? mediaId, int? parts})> _messagePreview(
       String peer, Map<String, Object?> row) async {
     final ref = row['ref'] as String;
     final key = _rowKey(ref);
@@ -414,25 +420,71 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
         cached.ref == ref &&
         cached.key == key &&
         cached.payload == payload) {
-      return (text: cached.text, isImage: cached.isImage);
+      return (text: cached.text, mime: cached.mime,
+          mediaId: cached.mediaId, parts: cached.parts);
     }
     final plain = await _repository.crypto.decryptData(payload, key);
     final decoded = decodePayload(plain);
     final media = decoded['media'] as Map?;
-    final isImage = media != null && !isVoiceMime(media['mime']);
-    final text = isImage
+    final mime = media?['mime'] as String?;
+    final legacyPhoto = ref.startsWith('v1:') && plain.startsWith('IMG:');
+    final text = legacyPhoto || mime?.startsWith('image/') == true
         ? 'Фото'
-        : media != null
-            ? 'Голосовое сообщение'
-            : decoded['text'] as String? ?? '';
+        : _mediaLabel(mime) ?? decoded['text'] as String? ?? '';
+    final preview = (text: text, mime: legacyPhoto ? 'image/legacy' : mime,
+        mediaId: media?['id'] as String?, parts: media?['total'] as int?);
     if (!_disposed) {
       if (_previews.length >= 256 && !_previews.containsKey(peer)) {
         _previews.remove(_previews.keys.first);
       }
-      _previews[peer] =
-          (ref: ref, key: key, payload: payload, text: text, isImage: isImage);
+      _previews[peer] = (ref: ref, key: key, payload: payload, text: preview.text,
+          mime: preview.mime, mediaId: preview.mediaId, parts: preview.parts);
     }
-    return (text: text, isImage: isImage);
+    return preview;
+  }
+
+  static String? _mediaLabel(String? mime) => switch (mime?.split('/').first) {
+    'image' => 'Фото',
+    'audio' => 'Голосовое сообщение',
+    'video' => 'Видео',
+    _ => null,
+  };
+
+  // Preview only a recent attachment while its list row is visible. Use the
+  // same local decryption and assembly as the conversation, with bounded reads.
+  Future<Uint8List?> _chatPhoto(String peer, Map<String, Object?> row,
+      String? mediaId, int? total) async {
+    if (_disposed) return null;
+    final db = await _store.chatDatabase;
+    final current = await db.rawQuery('''
+      SELECT payload, status FROM v2_messages WHERE peer = ? AND ref = ?
+    ''', [peer, row['ref']]);
+    if (_disposed || current.isEmpty || current.first['status'] == 'retracted') {
+      return null;
+    }
+    final ref = row['ref'] as String;
+    if (mediaId == null) {
+      final text = await _repository.crypto.decryptData(
+          current.first['payload'] as String, _rowKey(ref));
+      return text.startsWith('IMG:') ? base64Decode(text.substring(4)) : null;
+    }
+    if (total == null || total < 1 || total > 64) return null;
+    final recent = await db.rawQuery('''
+      SELECT ref, payload, status FROM v2_messages
+      WHERE peer = ? AND direction = ? AND created_at <= ?
+      ORDER BY created_at DESC, ref DESC LIMIT ?
+    ''', [peer, row['direction'], row['created_at'], total + 12]);
+    final parts = <int, Map<String, dynamic>>{};
+    for (final entry in recent) {
+      if (_disposed) return null;
+      final plain = await _repository.crypto.decryptData(
+          entry['payload'] as String, _rowKey(entry['ref'] as String));
+      final media = decodePayload(plain)['media'] as Map<String, dynamic>?;
+      if (media == null || media['id'] != mediaId) continue;
+      if (entry['status'] == 'retracted') return null;
+      parts.putIfAbsent(media['index'] as int, () => media);
+    }
+    return assembleMedia(parts.values.toList());
   }
 
   @override
@@ -476,6 +528,8 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
       String? lastText;
       var lastMine = false;
       var lastIsImage = false;
+      String? lastMediaMime, thumbnailRef;
+      Future<Uint8List?> Function()? loadThumbnail;
       String? lastStatus;
 
       for (final entry in pending.reversed) {
@@ -485,12 +539,9 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
         lastAt = message['createdAt'] as int;
         lastMine = true;
         final media = decoded['media'] as Map?;
-        lastIsImage = media != null && !isVoiceMime(media['mime']);
-        lastText = lastIsImage
-            ? 'Фото'
-            : media != null
-                ? 'Голосовое сообщение'
-                : decoded['text'] as String? ?? '';
+        lastMediaMime = media?['mime'] as String?;
+        lastIsImage = lastMediaMime?.startsWith('image/') == true;
+        lastText = _mediaLabel(lastMediaMime) ?? decoded['text'] as String? ?? '';
         lastStatus = _isBlockedCode(entry['lastError'] as String?)
             ? 'blocked'
             : 'queued';
@@ -507,7 +558,12 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
             lastText = 'Сообщение отозвано';
           } else {
             final preview = await _messagePreview(peer, row);
-            lastIsImage = preview.isImage;
+            lastMediaMime = preview.mime;
+            lastIsImage = preview.mime?.startsWith('image/') == true;
+            if (lastIsImage) {
+              thumbnailRef = '${row['ref']}:$_retractionCursor';
+              loadThumbnail = () => _chatPhoto(peer, row, preview.mediaId, preview.parts);
+            }
             lastText = preview.text;
             lastStatus = row['delivery_status'] as String;
           }
@@ -521,6 +577,9 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
         lastText: lastText,
         lastMine: lastMine,
         lastIsImage: lastIsImage,
+        lastMediaMime: lastMediaMime,
+        thumbnailRef: thumbnailRef,
+        loadThumbnail: loadThumbnail,
         lastStatus: lastStatus,
         pendingCount: pending.length,
         unread: unread[peer] ?? 0,

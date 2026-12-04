@@ -267,6 +267,12 @@ void main() {
     expect(images.length, 2);
     expect(
         images.firstWhere((m) => m['direction'] == 'in')['imageData'], photo2);
+    final sync = V2SyncService(repository: repo, database: db);
+    addTearDown(sync.dispose);
+    final photoPreview =
+        (await sync.chats()).singleWhere((chat) => chat.peer == 'native_web');
+    expect(photoPreview.lastMediaMime, 'image/jpeg');
+    expect(await photoPreview.loadThumbnail?.call(), photo2);
 
     // An audio attachment is chunked and authenticated exactly like a photo,
     // but the MIME type survives and only the player receives the bytes.
@@ -281,6 +287,10 @@ void main() {
       'mime': 'audio/webm'
     });
     await repo.syncInbox();
+    final voicePreview =
+        (await sync.chats()).singleWhere((chat) => chat.peer == 'native_web');
+    expect(voicePreview.lastMediaMime, 'audio/webm');
+    expect(voicePreview.loadThumbnail, isNull);
 
     const location = '📍 Геопозиция\n55.75000, 37.62000';
     await repo.sendMessage('native_web', location);
@@ -289,8 +299,6 @@ void main() {
     await request({'action': 'web-send', 'text': location});
     await repo.syncInbox();
 
-    final sync = V2SyncService(repository: repo, database: db);
-    addTearDown(sync.dispose);
     final conversation = await sync.conversation('native_web');
     final webClip =
         conversation.singleWhere((message) => message.isVoice && !message.mine);

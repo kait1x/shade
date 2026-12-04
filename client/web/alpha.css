@@ -1,12 +1,10 @@
-/* Shade Web Alpha — presentation tokens mirror the Android theme
-   (core/theme/shade_theme.dart): AMOLED black, #111113 surfaces, #29292D hairline
-   borders, #F5F5F7/#9C9CA3/#8E8E93 text. Auth screens use the WelcomeScreen
-   layout (36/1.12 title, 24px-radius card, 52px controls). */
-:root { color-scheme: dark; font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#000; color:#f5f5f7; font-size:16px;
-  --surface:#111113; --surface-elevated:#1c1c1f; --border:#29292d;
-  --text:#f5f5f7; --text-2:#9c9ca3; --text-3:#8e8e93; --error:#ef4444; }
-:root[data-shade-appearance="light"] { color-scheme:light; background:#fff; color:#17191d;
-  --surface:#f3f4f5; --surface-elevated:#e8eaec; --border:#d5d8dd;
+/* Shell fallback colors mirror Graphite Frost in core/theme/shade_theme.dart. */
+:root { color-scheme: dark; font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --canvas:#18181a; --surface:#222225; --surface-elevated:#2c2c31; --border:#dde4ef27;
+  --text:#f3f3f4; --text-2:#a0a0a5; --text-3:#8e8e93; --error:#ef4444;
+  background:var(--canvas); color:var(--text); font-size:16px; }
+:root[data-shade-appearance="light"] { color-scheme:light;
+  --canvas:#ffffff; --surface:#f3f4f5; --surface-elevated:#e8eaec; --border:#d5d8dd;
   --text:#17191d; --text-2:#4c535d; --text-3:#5d626b; --error:#ba2424; }
 :root[data-shade-appearance="light"] :is(.onboard-card,.phrase-box) { background:var(--surface); }
 :root[data-shade-appearance="light"] :is(.btn.primary,dialog button.primary,.pin-key:active) { background:var(--text); color:#fff; }
@@ -37,7 +35,7 @@ h2 { font-size:22px; margin:0 0 16px; }
 .medallion .ghost svg { display:block; width:100%; height:100%; }
 .onboard h1 { font-size:36px; font-weight:700; letter-spacing:-1.3px; line-height:1.12; text-align:center; white-space:pre-line; margin:0; }
 .subtitle { color:var(--text-2); font-size:15px; line-height:1.6; text-align:center; white-space:pre-line; margin:12px 0 0; }
-.onboard-card { background:rgba(17,17,19,.9); border:1px solid var(--border); border-radius:24px; padding:20px; margin-top:28px; }
+.onboard-card { background:var(--surface); border:1px solid var(--border); border-radius:24px; padding:20px; margin-top:28px; }
 .onboard-card h2 { font-size:18px; font-weight:700; letter-spacing:-.3px; margin:0; }
 .card-sub { color:var(--text-2); font-size:12px; line-height:1.5; margin:6px 0 0; }
 .card-error { background:var(--surface); border:1px solid rgba(239,68,68,.5); border-radius:12px; padding:12px 14px; color:var(--error); font-size:12.5px; line-height:1.4; margin:14px 0 0; }
@@ -119,7 +117,7 @@ h2 { font-size:22px; margin:0 0 16px; }
 .btn-text { background:none; border:none; border-radius:12px; color:var(--text-3); font-size:12.5px; min-height:44px; width:100%; margin-top:4px; padding:0 8px; cursor:pointer; }
 .btn-text:hover { color:var(--text); }
 /* Recovery phrase: mono block, selectable, Android recovery-card styling. */
-.phrase-box { background:#000; border:1px solid var(--border); border-radius:12px; padding:12px 14px; margin:14px 0 0; }
+.phrase-box { background:var(--canvas); border:1px solid var(--border); border-radius:12px; padding:12px 14px; margin:14px 0 0; }
 .phrase-box code { font:14px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; user-select:all; }
 .gen-progress { display:flex; align-items:center; gap:10px; color:var(--text-2); font-size:13px; line-height:1.5; margin:14px 0 0; }
 .gen-progress[hidden] { display:none; }

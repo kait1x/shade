@@ -291,9 +291,9 @@ class _ShellState extends State<_Shell> {
     return LayoutBuilder(builder: (context, bounds) {
       final wide = bounds.maxWidth >= 900;
       final overlay = _newChat || _settings || _feedPeer != null || (_peerProfile && peer != null);
-      final showDock = !overlay &&
-          (wide || _tab != _chats || peer == null) &&
-          MediaQuery.viewInsetsOf(context).bottom == 0;
+      final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+      final showDock =
+          !overlay && (wide || _tab != _chats || peer == null) && !keyboardOpen;
       void back() {
         if (overlay) {
           setState(() {
@@ -337,6 +337,7 @@ class _ShellState extends State<_Shell> {
                     excluding: !wide && peer != null,
                     child: _Chats(
                       controller: c,
+                      keyboardOpen: keyboardOpen,
                       newChat: () => setState(() => _newChat = true),
                     ),
                   ),
@@ -433,10 +434,15 @@ class _ShellState extends State<_Shell> {
 }
 
 class _Chats extends StatefulWidget {
-  const _Chats({required this.controller, required this.newChat});
+  const _Chats({
+    required this.controller,
+    required this.newChat,
+    required this.keyboardOpen,
+  });
 
   final AlphaController controller;
   final VoidCallback newChat;
+  final bool keyboardOpen;
 
   @override
   State<_Chats> createState() => _ChatsState();
@@ -446,7 +452,6 @@ class _ChatsState extends State<_Chats> {
   final search = TextEditingController();
   final focus = FocusNode();
   late final _preferences = ShadeChatPreferences(widget.controller.account);
-  ShadeChatFilter filter = ShadeChatFilter.all;
 
   @override
   void initState() {
@@ -476,17 +481,12 @@ class _ChatsState extends State<_Chats> {
     final c = widget.controller;
     final query = search.text.trim().toLowerCase();
     final typing = c.typing;
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
     final peers = c.peers.where((p) {
       final account = p['account'] as String;
       final items = c.conversation(account);
       final hasChat =
           items.isNotEmpty || p['pinned'] == true || p['unverified'] == true;
       return hasChat &&
-          filter.includes(
-              unreadCount: account == c.account ? 0 : c.unread(account),
-              favorite: _preferences.favorite(account)) &&
           ((account == c.account && 'избранное'.contains(query)) ||
               account.contains(query) ||
               (items.lastOrNull?['text'] as String? ?? '')
@@ -514,10 +514,10 @@ class _ChatsState extends State<_Chats> {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
-        child: Stack(fit: StackFit.expand, children: [
-          CustomScrollView(
-            key: const PageStorageKey('web-chats-scroll'),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        child: ShadeChatListLayout(
+            scrollKey: const PageStorageKey('web-chats-scroll'),
+            keyboardOpen: widget.keyboardOpen,
+            onCompose: compose,
             slivers: [
               const ShadeChatsAppBar(),
               SliverToBoxAdapter(
@@ -525,8 +525,6 @@ class _ChatsState extends State<_Chats> {
                   controller: search,
                   focusNode: focus,
                   onQueryChanged: (_) => setState(() {}),
-                  filter: filter,
-                  onFilterChanged: (value) => setState(() => filter = value),
                 ),
               ),
               if (!c.connected && c.connection.trim().isNotEmpty)
@@ -551,10 +549,10 @@ class _ChatsState extends State<_Chats> {
                         : Icons.search_off_rounded,
                     title: query.isNotEmpty
                         ? 'Ничего не найдено'
-                        : filter.emptyTitle,
+                        : 'Начните разговор',
                     description: query.isNotEmpty
                         ? 'Попробуйте другой никнейм или фрагмент сообщения.'
-                        : filter.emptyDescription,
+                        : 'Найдите собеседника по никнейму.',
                   ),
                 )
               else
@@ -566,12 +564,19 @@ class _ChatsState extends State<_Chats> {
                       final latest = c.conversation(peer).lastOrNull;
                       final mine = latest?['from'] == c.account;
                       final isSelf = peer == c.account;
-                      final text = latest?['text'] as String? ??
-                          (_isVoiceMedia(latest?['media'])
-                              ? '🎙 Голосовое'
-                              : latest?['media'] != null
-                                  ? '📷 Фото'
-                                  : null);
+                      final media = latest?['status'] == 'retracted'
+                          ? null : latest?['media'] as Map?;
+                      final mime = media?['mime'] as String?;
+                      final ref = latest?['ref'] as String?;
+                      final hasPhoto = mime?.startsWith('image/') == true && ref != null;
+                      final messageText = latest?['text'] as String?;
+                      final text = messageText?.isNotEmpty == true ? messageText :
+                          switch (mime?.split('/').first) {
+                            'audio' => 'Голосовое сообщение',
+                            'image' => 'Фото',
+                            'video' => 'Видео',
+                            _ => null,
+                          };
                       return ShadeChatRow(
                         connection: isSelf ? null : c.connections[peer],
                         key: ValueKey(peer),
@@ -580,6 +585,13 @@ class _ChatsState extends State<_Chats> {
                             ? (isSelf ? 'Ваши личные заметки' : 'Нет сообщений')
                             : (mine && !isSelf ? 'Вы: $text' : text),
                         time: (latest?['createdAt'] as num?)?.toInt(),
+                        mediaMime: mime,
+                        thumbnailKey: hasPhoto ? (c.account, ref) : null,
+                        loadThumbnail: hasPhoto ? () async {
+                          final data = media!['data'] ??
+                              await c.dispatch('message.photo', {'ref': ref});
+                          return data is String ? base64Decode(data) : null;
+                        } : null,
                         status: mine && latest != null
                             ? AlphaController.status(latest)
                             : null,
@@ -597,7 +609,7 @@ class _ChatsState extends State<_Chats> {
                         avatar: AccountAvatar(
                             controller: c,
                             account: peer,
-                            size: 42,
+                            size: 50,
                             favorites: isSelf),
                         onOpen: () {
                           focus.unfocus();
@@ -611,18 +623,8 @@ class _ChatsState extends State<_Chats> {
                         indices[(key as ValueKey<String>).value],
                   ),
                 ),
-              SliverToBoxAdapter(
-                child: SizedBox(height: keyboardOpen ? 8 : bottomInset + 66),
-              ),
             ],
           ),
-          if (!keyboardOpen)
-            PositionedDirectional(
-              end: 16,
-              bottom: bottomInset + 10,
-              child: ShadeComposeButton(onPressed: compose),
-            ),
-        ]),
       ),
     );
   }

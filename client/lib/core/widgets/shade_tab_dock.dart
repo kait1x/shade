@@ -24,8 +24,7 @@ class ShadeTabDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shape = BorderRadius.circular(26);
-    final light = Theme.of(context).brightness == Brightness.light;
+    final accent = context.shadeColor(ShadeColors.textPrimary);
     final duration = ShadeMotion.duration(context, 220);
     return SafeArea(
       top: false,
@@ -34,9 +33,9 @@ class ShadeTabDock extends StatelessWidget {
         alignment: Alignment.bottomCenter,
         heightFactor: 1,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 416),
+          constraints: const BoxConstraints(maxWidth: 436),
           child: ShadeFrosted(
-            radius: shape.topLeft.x,
+            radius: 21,
             blur: true,
             child: Padding(
               padding: const EdgeInsets.all(4),
@@ -59,14 +58,22 @@ class ShadeTabDock extends StatelessWidget {
                         child: DecoratedBox(
                           key: const ValueKey('shade-dock-pill'),
                           decoration: BoxDecoration(
-                            color: light
-                                ? const Color(0xFFE0E5EA)
-                                : const Color(0x23FFFFFF),
-                            borderRadius: BorderRadius.circular(16),
+                            color: accent.withValues(alpha: .14),
+                            borderRadius: BorderRadius.circular(15),
                             border: Border.all(
-                                color: light
-                                    ? const Color(0xFFD2D8DE)
-                                    : const Color(0x18FFFFFF)),
+                                color: accent.withValues(alpha: .24)),
+                          ),
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Container(
+                              height: 2,
+                              width: 14,
+                              margin: const EdgeInsets.only(bottom: 2),
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: .68),
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -94,7 +101,7 @@ class ShadeTabDock extends StatelessWidget {
     final color = selected
         ? context.shadeColor(ShadeColors.textPrimary)
         : context.shadeColor(ShadeColors.textSecondary);
-    final radius = BorderRadius.circular(20);
+    final radius = BorderRadius.circular(15);
     final duration = ShadeMotion.duration(context, 180);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -111,7 +118,7 @@ class ShadeTabDock extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
+              padding: const EdgeInsets.fromLTRB(3, 5, 3, 8),
               child: TweenAnimationBuilder<Color?>(
                 duration: duration,
                 tween: ColorTween(end: color),

@@ -43,11 +43,23 @@ class ShadeConnectionBadge extends StatelessWidget {
         ],
       ]),
     );
+    final highlight = context.shadeAccent;
     final visual = AnimatedOpacity(
       duration: duration,
       opacity: active ? 1 : .66,
-      child: ShadeFrosted(
-        radius: 10,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: highlight.withValues(alpha: active ? .09 : .04),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+              color: highlight.withValues(alpha: active ? .26 : .12)),
+          boxShadow: active
+              ? [
+                  BoxShadow(
+                      color: highlight.withValues(alpha: .13), blurRadius: 9),
+                ]
+              : null,
+        ),
         child: duration == Duration.zero
             ? badge
             : AnimatedSwitcher(
