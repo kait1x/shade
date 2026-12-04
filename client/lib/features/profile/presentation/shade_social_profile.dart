@@ -31,6 +31,7 @@ class ShadeSocialProfile extends StatefulWidget {
     this.editAvatar,
     this.settings,
     this.back,
+    this.openChat,
     this.contact,
     this.connection,
     this.connectionAvailable = false,
@@ -43,6 +44,7 @@ class ShadeSocialProfile extends StatefulWidget {
   final List<String> aliases;
   final Future<void> Function(BuildContext)? editName, editAvatar;
   final VoidCallback? settings, back;
+  final Future<void> Function()? openChat;
   final Widget? contact;
   final ChatConnection? connection;
   final bool connectionAvailable;
@@ -57,6 +59,7 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
   Uint8List? _banner;
   bool _failed = false;
   bool _followingBusy = false;
+  bool _openingChat = false;
   int _section = 0;
   int _generation = 0;
 
@@ -112,26 +115,35 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
 
   Future<void> _edit() async {
     final profile = _profile;
-    final result = await showModalBottomSheet<Map>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      sheetAnimationStyle: ShadeMotion.sheet(context),
-      builder: (_) => ShadeFrosted(
-          blur: true,
-          radius: 24,
-          child: _ProfileEditor(
-            profile: profile,
-            banner: _banner,
-            request: widget.request,
-            editName: widget.editName,
-            editAvatar: widget.editAvatar,
-          )),
+    final result = await ShadeGlass.showSheet<Map>(
+      context,
+      builder: (_) => _ProfileEditor(
+        profile: profile,
+        banner: _banner,
+        request: widget.request,
+        editName: widget.editName,
+        editAvatar: widget.editAvatar,
+      ),
     );
     if (mounted && result != null) {
       _generation++;
       _apply(result);
+    }
+  }
+
+  Future<void> _message() async {
+    final openChat = widget.openChat;
+    if (openChat == null || _openingChat) return;
+    setState(() => _openingChat = true);
+    try {
+      await openChat();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Не удалось открыть переписку')));
+      }
+    } finally {
+      if (mounted) setState(() => _openingChat = false);
     }
   }
 
@@ -205,14 +217,24 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const SizedBox(height: 4),
-        Text(widget.name,
-            style: const TextStyle(
-              fontSize: 29,
-              height: 1.12,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -.85,
-              color: ShadeColors.textPrimary,
-            )),
+        Row(children: [
+          Flexible(
+              child: Text(widget.name,
+                  style: const TextStyle(
+                    fontSize: 29,
+                    height: 1.12,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -.85,
+                    color: ShadeColors.textPrimary,
+                  ))),
+          if (!_owner &&
+              (widget.connectionAvailable || widget.connection != null))
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 4),
+              child:
+                  ShadeConnectionBadge(value: widget.connection, profile: true),
+            ),
+        ]),
         const SizedBox(height: 3),
         SelectableText(widget.tag,
             style: const TextStyle(
@@ -229,7 +251,7 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
               padding: const EdgeInsets.only(top: 9),
               child: Text(bio,
                   style: const TextStyle(fontSize: 14, height: 1.38))),
-        if (profile != null)
+        if (_owner && profile != null)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Wrap(spacing: 16, runSpacing: 6, children: [
@@ -293,7 +315,13 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
           ])
         else
           Wrap(spacing: 8, runSpacing: 8, children: [
-            FilledButton(
+            if (widget.openChat != null)
+              FilledButton.icon(
+                onPressed: _openingChat ? null : _message,
+                icon: const Icon(Icons.chat_bubble_outline, size: 17),
+                label: const Text('Написать'),
+              ),
+            OutlinedButton(
               onPressed: _followingBusy || profile == null ? null : _follow,
               child: Text(profile?['following'] == true
                   ? 'Вы подписаны'
@@ -301,30 +329,17 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
             ),
             if (widget.contact != null)
               OutlinedButton(
-                  onPressed: () => showModalBottomSheet<void>(
-                        context: context,
-                        useSafeArea: true,
-                        isScrollControlled: true,
-                        backgroundColor: Colors.transparent,
-                        sheetAnimationStyle: ShadeMotion.sheet(context),
-                        builder: (_) => ShadeFrosted(
-                            blur: true,
-                            radius: 24,
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                  maxHeight:
-                                      MediaQuery.sizeOf(context).height * .72),
-                              child:
-                                  SingleChildScrollView(child: widget.contact!),
-                            )),
+                  onPressed: () => ShadeGlass.showSheet<void>(
+                        context,
+                        builder: (_) => ConstrainedBox(
+                          constraints: BoxConstraints(
+                              maxHeight:
+                                  MediaQuery.sizeOf(context).height * .72),
+                          child: SingleChildScrollView(child: widget.contact!),
+                        ),
                       ),
                   child: const Text('Настройки контакта')),
           ]),
-        if (!_owner && widget.connectionAvailable)
-          Padding(
-            padding: const EdgeInsets.only(top: 12, bottom: 4),
-            child: ShadeConnectionCard(value: widget.connection),
-          ),
         const SizedBox(height: 9),
         const Divider(height: 1, color: ShadeColors.greyBorder),
         ShadeFrosted(

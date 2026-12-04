@@ -1622,12 +1622,16 @@ async function openApp() {
           return JSON.stringify({ ok: true, data: media && !voiceMime(media.mime) ? media.data : null });
         }
         case 'select':
+          if (data.start === true && !contact(data.account) && data.account !== client.session.account) {
+            await client.tofuContact(data.account);
+          }
           if (selected !== data.account) client.watchPeer(selected, false);
           selected = data.account; ui.selected = selected; saveUi(); render();
           client.watchPeer(selected, true);
           refreshDialogRouting(selected, true);
           client.loadProfile().catch(() => {});
-          if (!contact(selected) && selected !== client.session.account) verifyContact(selected); break;
+          if (!contact(selected) && selected !== client.session.account) verifyContact(selected);
+          break;
         case 'find': {
           // Новый разговор: цепь манифестов проверяется от genesis, контакт
           // закрепляется автоматически (TOFU); чат открыт, отправлять можно сразу.

@@ -755,12 +755,15 @@ void main() {
     await tester.pumpAndSettle();
     final badge = find.byType(ShadeConnectionBadge);
     expect(badge, findsOneWidget);
-    expect(tester.widget<ShadeConnectionBadge>(badge).value.days, 1);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 1);
     days = 0;
     await connections.refresh();
     await tester.pumpAndSettle();
-    expect(tester.widget<ShadeConnectionBadge>(badge).value.record, 7);
-    expect(tester.widget<ShadeConnectionBadge>(badge).value.days, 0);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value?.record, 7);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 0);
+    await tester.tap(badge);
+    await tester.pumpAndSettle();
+    expect(find.text('Рекорд: 7 дн.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });

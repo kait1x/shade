@@ -28,9 +28,9 @@ class ChatConnections extends ChangeNotifier {
     available = false;
     _pending = false;
     _timer?.cancel();
+    _timer = null;
     _debounce?.cancel();
     if (account.isEmpty) return;
-    _timer = null;
     unawaited(refresh());
   }
 
@@ -53,7 +53,6 @@ class ChatConnections extends ChangeNotifier {
           result is! Map ||
           result['connections'] is! Map) return;
       final entries = result['connections'] as Map;
-      _timer ??= Timer.periodic(const Duration(minutes: 1), (_) => refresh());
       final rows = <String, ChatConnection>{};
       for (final entry in entries.entries) {
         final data = entry.value;
@@ -84,6 +83,9 @@ class ChatConnections extends ChangeNotifier {
       // Old relays and offline devices may keep the last known projection.
     } finally {
       _loading = false;
+      if (generation == _generation && _account.isNotEmpty) {
+        _timer ??= Timer.periodic(const Duration(minutes: 1), (_) => refresh());
+      }
       if (_pending) {
         _pending = false;
         schedule();

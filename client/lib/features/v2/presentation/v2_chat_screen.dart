@@ -141,7 +141,8 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
           status: subtitle,
           onOpenProfile: !isSelf && ref.watch(v2SocialProvider) != null
               ? () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => PeerProfile(peer)))
+                  MaterialPageRoute<void>(
+                      builder: (_) => PeerProfile(peer, fromChat: true)))
               : null,
         ),
       ),

@@ -143,8 +143,8 @@ class AlphaController extends ChangeNotifier {
     final reconnecting = value['connected'] == true && !connected;
     data = value;
     connections.setAccount(account);
+    if (!retainMessages || reconnecting) connections.schedule();
     if (!retainMessages) {
-      if (connections.available) connections.schedule();
       _messages = List.unmodifiable(_maps(data['messages']));
       _byPeer.clear();
       for (final message in _messages) {
@@ -160,7 +160,6 @@ class AlphaController extends ChangeNotifier {
             (a, b) => (a['createdAt'] as num).compareTo(b['createdAt'] as num));
       }
     }
-    if (reconnecting && !connections.available) connections.refresh();
     _unread.clear();
     notifyListeners();
   }

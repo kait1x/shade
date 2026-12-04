@@ -152,6 +152,7 @@ void main() {
     // Исходящее: outbox → сервер → Web расшифровывает и ACK-ает.
     const toWeb = 'Android → Web через репозиторий 🌍';
     await repo.sendMessage('native_web', toWeb);
+    expect(await social.connections(), {'connections': {}});
     final opened = await request({'action': 'web-fetch-open'});
     expect(opened['plaintext'], toWeb);
     expect(await store.outboxAll(), isEmpty);
@@ -168,6 +169,11 @@ void main() {
     const toNative = 'Web → Android через репозиторий 🔐';
     await request({'action': 'web-send', 'text': toNative});
     expect(await repo.syncInbox(), 1);
+    final nativeConnections = (await social.connections()) as Map;
+    final webConnections = await request({'action': 'web-connections'});
+    final nativeSeries = (nativeConnections['connections'] as Map)['native_web'];
+    expect(nativeSeries['days'], 1);
+    expect((webConnections['connections'] as Map)['native_android'], nativeSeries);
     final all = await repo.getMessages('native_web');
     expect(all.length, 2);
     expect(all.last['text'], toNative);

@@ -336,8 +336,10 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(320, 720));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     var days = 1;
+    var reachable = false;
     final controller = AlphaController((action, _) async {
       if (action == 'chat.connections') {
+        if (!reachable) throw StateError('Offline until the first message snapshot');
         return {'connections': {'bobby': {
           'days': days, 'record': days, 'stage': days >= 3 ? 2 : 1, 'lastDay': 20000,
         }}};
@@ -352,13 +354,65 @@ void main() {
     await tester.pumpWidget(ShadeAlphaApp(controller: controller));
     await tester.pumpAndSettle();
     final badge = find.byType(ShadeConnectionBadge);
+    expect(badge, findsNothing);
+    reachable = true;
+    controller.apply(snapshot);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
     expect(badge, findsOneWidget);
-    expect(tester.widget<ShadeConnectionBadge>(badge).value.days, 1);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 1);
     days = 3;
     controller.apply(snapshot);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    expect(tester.widget<ShadeConnectionBadge>(badge).value.days, 3);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 3);
+    await tester.tap(badge);
+    await tester.pumpAndSettle();
+    expect(find.text('Рекорд: 3 дн.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  testWidgets('Write from a feed profile opens the chat by account ID',
+      (tester) async {
+    final snapshot = <String, dynamic>{'account': 'alice', 'connected': true};
+    late AlphaController controller;
+    Map<String, dynamic>? target;
+    controller = AlphaController((action, payload) async {
+      if (action == 'feed.profile') return {'following': false};
+      if (action == 'feed.list') {
+        return {
+          'posts': [
+            if (payload['author'] == null)
+              {
+                'id': 'post',
+                'author': 'opaque_author',
+                'handle': 'author',
+                'createdAt': 1700000000000,
+                'text': 'Публикация',
+                'likes': 0,
+              }
+          ],
+        };
+      }
+      if (action == 'select') {
+        target = payload;
+        controller.apply({...snapshot, 'selected': payload['account']});
+      }
+      return null;
+    });
+    controller.apply(snapshot);
+    await tester.pumpWidget(ShadeAlphaApp(controller: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Лента'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('@author'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Написать'));
+    await tester.pumpAndSettle();
+    expect(target, {'account': 'opaque_author', 'start': true});
+    expect(find.byType(ShadeSocialProfile), findsNothing);
+    expect(find.byKey(const Key('message-field')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
@@ -378,7 +432,7 @@ void main() {
               body: Column(children: [
                 ShadeConnectionBadge(
                     value: (days: days, record: 30, lastDay: 20000, stage: stage)),
-                ShadeConnectionCard(
+                ShadeConnectionDetails(
                     value: (days: days, record: 30, lastDay: 20000, stage: stage)),
               ]),
             ),

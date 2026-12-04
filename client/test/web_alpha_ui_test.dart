@@ -447,8 +447,20 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
     final actions = <Map<String, dynamic>>[];
+    var following = false;
     final c = AlphaController((action, payload) async {
       actions.add({'action': action, 'payload': payload});
+      if (action == 'chat.connections') {
+        return {
+          'connections': {
+            'bob': {'days': 7, 'record': 10, 'lastDay': 20000, 'stage': 3}
+          }
+        };
+      }
+      if (action == 'feed.follow') following = payload['following'] == true;
+      if (action == 'feed.profile') {
+        return {'followers': 19, 'followingCount': 11, 'following': following};
+      }
       return null;
     });
     final data = <String, dynamic>{
@@ -475,6 +487,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('conversation-profile')));
     await tester.pumpAndSettle();
+    expect(find.text('Написать'), findsOneWidget);
+    expect(find.text('19\u00a0подписчиков'), findsNothing);
+    await tester.tap(find.text('Подписаться'));
+    await tester.pumpAndSettle();
+    expect(find.text('Вы подписаны'), findsOneWidget);
+    expect(find.text('Рекорд: 10 дн.'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Связь, дней: 7'));
+    await tester.pumpAndSettle();
+    expect(find.text('Рекорд: 10 дн.'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Рекорд: 10 дн.'))).pop();
+    await tester.pumpAndSettle();
     expect(find.text('Настройки контакта'), findsOneWidget);
     await tester.tap(find.text('Настройки контакта'));
     await tester.pumpAndSettle();
@@ -485,7 +508,7 @@ void main() {
     expect(actions.where((entry) => entry['action'] == 'verify').length, 1);
     Navigator.of(tester.element(find.text('Копировать ник'))).pop();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Назад к переписке'));
+    await tester.tap(find.text('Написать'));
     await tester.pumpAndSettle();
     expect(find.text('Настройки контакта'), findsNothing);
     expect(find.byKey(const Key('message-field')), findsOneWidget);

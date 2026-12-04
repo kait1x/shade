@@ -284,7 +284,8 @@ Future<void> editV2ProfileAvatar(BuildContext context, WidgetRef ref,
 
 class PeerProfile extends ConsumerStatefulWidget {
   final String peer;
-  const PeerProfile(this.peer, {super.key});
+  final bool fromChat;
+  const PeerProfile(this.peer, {super.key, this.fromChat = false});
   @override
   ConsumerState<PeerProfile> createState() => _PeerProfileState();
 }
@@ -328,6 +329,20 @@ class _PeerProfileState extends ConsumerState<PeerProfile> {
               image: profile?.image,
               frame: profile?.frame ?? AvatarFrame.none),
           back: () => Navigator.pop(context),
+          openChat: () async {
+            if (!widget.fromChat) {
+              final contact = await social.repo.store.loadContact(peer);
+              if (!mounted) return;
+              if (contact?['confirmed'] != true) {
+                await ref.read(v2SyncProvider)!.confirmContact(peer, null);
+                if (!mounted) return;
+              }
+            }
+            if (!context.mounted) return;
+            final router = ref.read(v2RouterProvider);
+            Navigator.pop(context);
+            if (!widget.fromChat) unawaited(router.push<void>('/chat/$peer'));
+          },
           request: social.feed,
           connection: ref
               .watch(v2ChatConnectionsProvider.select((value) => value[peer])),

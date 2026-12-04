@@ -2,7 +2,7 @@
 // the separate isolated HTTP/Socket.IO adapter.
 // No production data is read or changed. A real adapter must reuse encrypted,
 // atomic server storage and introduce separate device-scoped transport routes.
-import { connectionDay, connectionsFor, recordConnection } from './connections.mjs';
+import { connectionDay, connectionsFor, recordConnection, restoreMissingConnections } from './connections.mjs';
 import { createPublicKey, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { check, hash, manifestText, deviceId, fingerprint, genesisText,
@@ -85,6 +85,7 @@ export async function createDeviceRegistry({ users, persist, snapshot, clock = D
     state.pushSubscriptions ||= {};
     state.receiptAt ||= {};
     state.historyStaging ||= {};
+    restoreMissingConnections(state, clock());
     // Когортный routing journal (D1): аддитивная секция, старые снапшоты без неё.
     state.dialogRouting ||= { format: 1, dialogs: {} };
     // Legacy-снапшоты без меток времени receipt: консервативно stamps временем

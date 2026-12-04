@@ -406,9 +406,22 @@ class _ShellState extends State<_Shell> {
                   else if (_newChat)
                     _NewChat(controller: c, close: back)
                   else if (_feedPeer case final author?)
-                    _PeerProfile(key: ValueKey(author), controller: c, peer: author, openChat: back)
+                    _PeerProfile(
+                      key: ValueKey(author),
+                      controller: c,
+                      peer: author,
+                      back: back,
+                      openChat: () async {
+                        await c.act('select', {'account': author, 'start': true});
+                        if (!mounted || _feedPeer != author) return;
+                        _feedPeer = null;
+                        _selectTab(_chats);
+                      },
+                    )
                   else if (_peerProfile && peer != null)
-                    _PeerProfile(controller: c, peer: peer, openChat: back),
+                    _PeerProfile(
+                        controller: c, peer: peer, back: back,
+                        openChat: () async => back()),
                 ]),
               ),
             ),
@@ -2021,10 +2034,12 @@ class _Profile extends StatelessWidget {
 
 class _PeerProfile extends StatelessWidget {
   const _PeerProfile(
-      {super.key, required this.controller, required this.peer, required this.openChat});
+      {super.key, required this.controller, required this.peer,
+      required this.back, required this.openChat});
   final AlphaController controller;
   final String peer;
-  final VoidCallback openChat;
+  final VoidCallback back;
+  final Future<void> Function() openChat;
 
   Future<void> _editNote(BuildContext context) async {
     final current = controller.notes[peer] as String? ?? '';
@@ -2086,7 +2101,8 @@ class _PeerProfile extends StatelessWidget {
       tag: c.peerHandle(peer) == null ? 'Публичный ник не назначен' : '@${c.peerHandle(peer)}',
       aliases: c.peerAliases(peer),
       avatar: AccountAvatar(controller: c, account: peer, size: 68),
-      back: openChat,
+      back: back,
+      openChat: openChat,
       request: c.dispatch,
       connection: c.connections[peer],
       connectionAvailable: c.connections.available,

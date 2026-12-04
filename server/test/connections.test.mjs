@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { connectionDay, connectionsFor, recordConnection } from '../multidevice/connections.mjs';
+import { connectionDay, connectionsFor, recordConnection, restoreMissingConnections } from '../multidevice/connections.mjs';
 import { fixture, identity, operation, register, trust } from './helpers/alpha-fixture.mjs';
 import { sealMessage } from '../../client/web/device_crypto.mjs';
 
@@ -31,6 +31,32 @@ test('mutual days advance once, missing days cool, and the record survives resum
   assert.deepEqual(view(34).bobby, { days: 1, record: 30, lastDay: 34, stage: 1 });
   assert.equal(connectionDay(Date.parse('2026-12-04T00:00:00Z')),
     connectionDay(Date.parse('2026-12-03T23:59:59Z')) + 1);
+});
+
+test('historical relay receipts restore missing mutual days without extending a one-way series', () => {
+  const now = Date.parse('2026-12-04T10:00:00Z');
+  const state = { receipts: {}, receiptAt: {}, delivery: {} };
+  const add = (ref, from, to, time) => {
+    state.receipts[ref] = 'accepted';
+    if (time !== null) state.receiptAt[ref] = Date.parse(time);
+    state.delivery[ref] = { from, devices: [{ account: to }] };
+  };
+  add('today-1', 'alice', 'bobby', '2026-12-04T07:00:00Z');
+  add('yesterday-1', 'alice', 'bobby', '2026-12-03T08:00:00Z');
+  add('yesterday-2', 'bobby', 'alice', '2026-12-03T09:00:00Z');
+  add('one-way', 'alice', 'other', '2026-12-04T09:00:00Z');
+  add('undated', 'other', 'alice', null);
+  add('expired', 'other', 'alice', '2026-11-20T09:00:00Z');
+  const today = connectionDay(now);
+  recordConnection(state, 'bobby', 'alice', today);
+  restoreMissingConnections(state, now);
+  assert.deepEqual(connectionsFor(state, 'alice', today), {
+    bobby: { days: 2, record: 2, lastDay: today, stage: 1 },
+  });
+  assert.deepEqual(connectionsFor(state, 'bobby', today).alice,
+    connectionsFor(state, 'alice', today).bobby);
+  restoreMissingConnections(state, now);
+  assert.equal(connectionsFor(state, 'alice', today).bobby.record, 2);
 });
 
 test('relay records signed mutual messages for their participants and rejects arbitrary peer reads', async t => {

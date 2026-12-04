@@ -156,6 +156,8 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       });
       if (gift.response.status !== 200) throw Error(JSON.stringify(gift.result));
       result = gift.result;
+    } else if (request.action === 'web-connections') {
+      result = (await operation(f, web, wc, 'chat.connections', null)).result;
     } else if (request.action === 'web-send') {
       const trust = { senderRoot: web.vault.signingKey, recipientRoot: nativeRoot,
         senderGenesis: web.genesis, recipientGenesis: nativeGenesis };
