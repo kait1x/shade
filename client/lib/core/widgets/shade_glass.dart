@@ -2,6 +2,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../theme/shade_theme.dart';
 import 'shade_motion.dart';
 
 /// The graphite tint and rim establish depth even over pure OLED black.
@@ -56,6 +57,7 @@ abstract final class ShadeGlass {
         context: context,
         useSafeArea: true,
         isScrollControlled: true,
+        showDragHandle: false,
         backgroundColor: Colors.transparent,
         barrierColor: const Color(0x54000000),
         constraints: const BoxConstraints(maxWidth: 560),
@@ -63,7 +65,22 @@ abstract final class ShadeGlass {
         builder: (context) => ShadeFrosted(
           blur: true,
           radius: 24,
-          child: SafeArea(top: false, child: builder(context)),
+          child: SafeArea(
+            top: false,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: context.shadeColor(ShadeColors.textMuted),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: const SizedBox(width: 30, height: 3),
+                ),
+              ),
+              Flexible(child: builder(context)),
+            ]),
+          ),
         ),
       );
 }

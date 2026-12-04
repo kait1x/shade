@@ -66,21 +66,8 @@ class ShadeConnectionBadge extends StatelessWidget {
     );
     void open() => ShadeGlass.showSheet<void>(
           context,
-          builder: (context) => SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: context.shadeColor(ShadeColors.textMuted),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                  child: const SizedBox(width: 30, height: 3),
-                ),
-              ),
-              ShadeConnectionDetails(value: value),
-            ]),
-          ),
+          builder: (_) => SingleChildScrollView(
+              child: ShadeConnectionDetails(value: value)),
         );
     return Semantics(
       button: true,

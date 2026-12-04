@@ -397,7 +397,13 @@ void main() {
       }
       if (action == 'select') {
         target = payload;
-        controller.apply({...snapshot, 'selected': payload['account']});
+        controller.apply({
+          ...snapshot,
+          'selected': payload['account'],
+          'peers': [
+            {'account': payload['account'], 'pinned': true},
+          ],
+        });
       }
       return null;
     });
