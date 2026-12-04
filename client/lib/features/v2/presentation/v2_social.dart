@@ -346,8 +346,6 @@ class _PeerProfileState extends ConsumerState<PeerProfile> {
           request: social.feed,
           connection: ref
               .watch(v2ChatConnectionsProvider.select((value) => value[peer])),
-          connectionAvailable: ref.watch(
-              v2ChatConnectionsProvider.select((value) => value.available)),
           collection:
               StickerCollection(username: peer, owner: false, backend: social),
           contact: Column(mainAxisSize: MainAxisSize.min, children: [

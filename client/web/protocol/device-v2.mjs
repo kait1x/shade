@@ -272,6 +272,9 @@ export function requestText(account, id, nonce, operation) {
 // Канонический текст сообщения. Оно фиксирует ревизии и digest'ы директорий
 // обеих сторон и несёт конверты для ВСЕХ устройств отправителя и получателя:
 // полноту fanout можно проверить по подписанным директориям.
+// Namespace in the signed 64-hex message ID; old clients still accept it.
+export const CONNECTION_MESSAGE_PREFIX = '5348414445434f4e4e45435401';
+
 export function messageText(m) {
   fields(m, ['version', 'id', 'from', 'deviceId', 'to', 'fromRevision', 'toRevision',
     'fromDigest', 'toDigest', 'createdAt', 'envelopes', 'signature']);

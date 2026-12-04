@@ -634,10 +634,13 @@ export class AlphaClient extends EventTarget {
           const next = structuredClone(this.state); putContact(next, account, await this.inspectContact(account)); await this.save(next);
         }
       }
-      const m = await c.sealMessage(reaction ? encodeReaction(reaction) : reply ? encodePayload(text, reply) : text,
+      const payload = reaction ? encodeReaction(reaction) : reply ? encodePayload(text, reply) : text;
+      const decoded = decodePayload(payload);
+      const m = await c.sealMessage(payload,
         this.state.own.history, account === this.session.account
           ? this.state.own.history : contact(this.state, account)?.history,
-        this.session, this.trust(this.session.account, account), this.serverNow());
+        this.session, this.trust(this.session.account, account), this.serverNow(),
+        !decoded.reaction && !decoded.media && decoded.text.trim().length > 0);
       const next = structuredClone(this.state);
       next.outbox.push(m); next.messages.push({ ref: ref(m), from: m.from, to: m.to,
         text: reaction ? reactionText(reaction.emoji) : text, reply, ...(reaction ? { reaction } : {}),
@@ -741,7 +744,7 @@ export class AlphaClient extends EventTarget {
       for (let index = 0; index < total; index++) {
         const slice = raw.subarray(index * MEDIA_CHUNK_BYTES, (index + 1) * MEDIA_CHUNK_BYTES);
         const payload = JSON.stringify({ shade: 1, m: { id, mime, index, total, chunk: b64(slice) } });
-        messages.push(await c.sealMessage(payload, this.state.own.history, history, this.session, trust, this.serverNow()));
+        messages.push(await c.sealMessage(payload, this.state.own.history, history, this.session, trust, this.serverNow(), index === total - 1));
       }
       // Commit the entire photo at once before the first network send.
       const next = structuredClone(this.state);

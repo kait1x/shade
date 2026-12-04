@@ -151,8 +151,9 @@ void main() {
 
     // Исходящее: outbox → сервер → Web расшифровывает и ACK-ает.
     const toWeb = 'Android → Web через репозиторий 🌍';
-    await repo.sendMessage('native_web', toWeb);
-    expect(await social.connections(), {'connections': {}});
+    final outgoingId = await repo.sendMessage('native_web', toWeb);
+    expect(outgoingId, startsWith('5348414445434f4e4e45435401'));
+    expect((await social.connections() as Map)['connections'], isEmpty);
     final opened = await request({'action': 'web-fetch-open'});
     expect(opened['plaintext'], toWeb);
     expect(await store.outboxAll(), isEmpty);
@@ -172,7 +173,7 @@ void main() {
     final nativeConnections = (await social.connections()) as Map;
     final webConnections = await request({'action': 'web-connections'});
     final nativeSeries = (nativeConnections['connections'] as Map)['native_web'];
-    expect(nativeSeries['days'], 1);
+    expect(nativeSeries, isNull);
     expect((webConnections['connections'] as Map)['native_android'], nativeSeries);
     final all = await repo.getMessages('native_web');
     expect(all.length, 2);
@@ -300,7 +301,9 @@ void main() {
         hasLength(2));
 
     final target = webClip.reactionRef;
-    await repo.sendMessage('native_web', encodeChatReaction(target, '👍'));
+    final reactionId =
+        await repo.sendMessage('native_web', encodeChatReaction(target, '👍'));
+    expect(reactionId, isNot(startsWith('5348414445434f4e4e45435401')));
     final webReaction =
         await request({'action': 'web-fetch-open', 'target': target});
     expect(webReaction['reaction'], {'target': target, 'emoji': '👍'});

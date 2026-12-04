@@ -1,5 +1,5 @@
 import { b64, unb64, check, deviceId, publicKey, textBytes, sign, hash,
-  manifestText, messageText, verifyMessage, verifyHistory, genesisText, fingerprint, pairingText } from './protocol/device-v2.mjs';
+  manifestText, messageText, CONNECTION_MESSAGE_PREFIX, verifyMessage, verifyHistory, genesisText, fingerprint, pairingText } from './protocol/device-v2.mjs';
 
 const RSA = { modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
 const ITERATIONS = 600000;
@@ -208,7 +208,7 @@ export async function decryptLegacy(payload, encryptionKey) {
 }
 // Roots MUST be pinned independently of the untrusted relay, e.g. QR on Android.
 // Returned checkpoints must be stored encrypted/atomically by a future adapter.
-export async function sealMessage(text, senderHistory, recipientHistory, session, trust, now = Date.now()) {
+export async function sealMessage(text, senderHistory, recipientHistory, session, trust, now = Date.now(), countsForConnection = false) {
   check(trust.senderGenesis && trust.recipientGenesis, 'Pinned account genesis required');
   await verifyHistory(senderHistory, trust.senderRoot, trust.senderCheckpoint, now, trust.senderGenesis);
   await verifyHistory(recipientHistory, trust.recipientRoot, trust.recipientCheckpoint, now, trust.recipientGenesis);
@@ -223,7 +223,9 @@ export async function sealMessage(text, senderHistory, recipientHistory, session
     for (const d of roster.devices) envelopes.push({ account: roster.account, deviceId: d.id, payload: await encryptLegacy(text, d.encryptionKey) });
   }
   envelopes.sort((a, b) => `${a.account}:${a.deviceId}` < `${b.account}:${b.deviceId}` ? -1 : 1);
-  const m = { version: 2, id: Array.from(random(32), b => b.toString(16).padStart(2, '0')).join(''),
+  const prefix = countsForConnection && !self ? CONNECTION_MESSAGE_PREFIX : '';
+  const id = prefix + Array.from(random(32 - prefix.length / 2), b => b.toString(16).padStart(2, '0')).join('');
+  const m = { version: 2, id,
     from: sender.account, deviceId: session.id, to: recipient.account,
     fromRevision: sender.revision, toRevision: recipient.revision,
     fromDigest: await hash(manifestText(sender)), toDigest: await hash(manifestText(recipient)),

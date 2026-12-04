@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:shade/core/widgets/shade_connection.dart';
+import 'package:shade/core/data/chat_connections.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shade/core/widgets/shade_chat_list.dart';
@@ -10,6 +11,29 @@ import 'package:shade/features/profile/presentation/shade_social_profile.dart';
 import 'package:shade/features/web/presentation/alpha_controller.dart';
 
 void main() {
+  testWidgets('Connection expires at the server deadline even while offline',
+      (tester) async {
+    var online = true;
+    final connections = ChatConnections(() async {
+      if (!online) throw StateError('Offline');
+      return {
+        'serverTime': 20002 * 86400000 - 3000,
+        'connections': {
+          'peer': {'days': 3, 'record': 5, 'lastDay': 20000, 'stage': 1},
+        },
+      };
+    });
+    connections.setAccount('alice');
+    await tester.pump();
+    expect(connections['peer']?.days, 3);
+    online = false;
+    await tester.pump(const Duration(seconds: 1));
+    expect(connections['peer']?.days, 3);
+    await tester.pump(const Duration(seconds: 3));
+    expect(connections['peer'], isNull);
+    connections.dispose();
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
   testWidgets('mobile web uses the shared chat presentation and controls',
       (tester) async {
@@ -335,13 +359,13 @@ void main() {
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 720));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    var days = 1;
+    var days = 3;
     var reachable = false;
     final controller = AlphaController((action, _) async {
       if (action == 'chat.connections') {
         if (!reachable) throw StateError('Offline until the first message snapshot');
-        return {'connections': {'bobby': {
-          'days': days, 'record': days, 'stage': days >= 3 ? 2 : 1, 'lastDay': 20000,
+        return {'serverTime': 20000 * 86400000, 'connections': {'bobby': {
+          'days': days, 'record': days, 'stage': days >= 7 ? 2 : 1, 'lastDay': 20000,
         }}};
       }
       return null;
@@ -360,15 +384,15 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(badge, findsOneWidget);
-    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 1);
-    days = 3;
+    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 3);
+    days = 7;
     controller.apply(snapshot);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 3);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 7);
     await tester.tap(badge);
     await tester.pumpAndSettle();
-    expect(find.text('Рекорд: 3 дн.'), findsOneWidget);
+    expect(find.text('Рекорд: 7 дн.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
@@ -445,17 +469,17 @@ void main() {
           ),
         ));
 
-    await show(1, 1);
+    await show(3, 1);
     final badgeTransitions = find.descendant(
         of: find.byType(ShadeConnectionBadge),
         matching: find.byType(ScaleTransition));
     expect(find.text('Зарождение'), findsOneWidget);
-    await show(3, 2);
+    await show(7, 2);
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Рост'), findsOneWidget);
     expect(badgeTransitions, findsNWidgets(2));
     await tester.pumpAndSettle();
-    await show(7, 3);
+    await show(15, 3);
     expect(find.text('Стабильность'), findsOneWidget);
     await show(30, 4, reduced: true);
     expect(find.text('Сила'), findsOneWidget);

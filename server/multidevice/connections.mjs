@@ -1,3 +1,5 @@
+import { CONNECTION_MESSAGE_PREFIX } from '../../client/web/protocol/device-v2.mjs';
+
 const DAY_MS = 86400000;
 export const connectionDay = clock => Math.floor(clock / DAY_MS);
 const pairKey = (from, to) => (from < to ? from + ':' + to : to + ':' + from);
@@ -21,32 +23,21 @@ export function recordConnection(state, from, to, today) {
   row.lastDay = today;
 }
 
-// Fill missing series from dated, accepted relay receipts before their normal
-// expiry. Existing records can cover much more history than the receipt window.
-export function restoreMissingConnections(state, now) {
-  const rows = state.chatConnections ??= {};
-  const events = [];
-  for (const [ref, time] of Object.entries(state.receiptAt ?? {})) {
-    if (!Object.hasOwn(state.receipts, ref) || !Number.isSafeInteger(time) ||
-        time <= now - 7 * DAY_MS || time > now) continue;
+// Old records mixed messages with opaque reactions. Keep only history whose
+// qualifying type can be established from a signed, accepted message ID.
+export function migrateConnections(state, now) {
+  if (state.chatConnectionsVersion === 1) return;
+  state.chatConnections = {};
+  state.chatConnectionsVersion = 1;
+  const events = Object.entries(state.receiptAt ?? {}).filter(([ref, time]) =>
+    Object.hasOwn(state.receipts, ref) && Number.isSafeInteger(time) &&
+    time > now - 7 * DAY_MS && time <= now &&
+    ref.split(':').at(-1)?.startsWith(CONNECTION_MESSAGE_PREFIX));
+  for (const [ref, time] of events.sort((a, b) => a[1] - b[1])) {
     const delivery = state.delivery?.[ref];
-    const from = delivery?.from, to = delivery?.devices?.[0]?.account;
-    if (!from || !to || from === to || rows[pairKey(from, to)]?.lastDay != null) continue;
-    events.push({ from, to, day: connectionDay(time) });
+    const to = delivery?.devices?.[0]?.account;
+    if (delivery?.from && to) recordConnection(state, delivery.from, to, connectionDay(time));
   }
-  if (!events.length) return;
-  // An unfinished tracked day may include a receipt outside the retained set.
-  for (const [key, row] of Object.entries(rows)) {
-    if (row.lastDay !== null) continue;
-    const [first, second] = key.split(':');
-    if (row.sides & 1) events.push({ from: first, to: second, day: row.day });
-    if (row.sides & 2) events.push({ from: second, to: first, day: row.day });
-  }
-  const restored = {};
-  for (const { from, to, day } of events.sort((a, b) => a.day - b.day)) {
-    recordConnection(restored, from, to, day);
-  }
-  Object.assign(rows, restored.chatConnections);
 }
 
 export function connectionsFor(state, viewer, today) {
@@ -57,7 +48,8 @@ export function connectionsFor(state, viewer, today) {
     const peer = viewer === first ? second : viewer === second ? first : null;
     if (peer === null) continue;
     const days = today <= row.lastDay + 1 ? row.current : 0;
-    const stage = days >= 30 ? 4 : days >= 7 ? 3 : days >= 3 ? 2 : days > 0 ? 1 : 0;
+    if (days < 3) continue;
+    const stage = days >= 30 ? 4 : days >= 15 ? 3 : days >= 7 ? 2 : 1;
     Object.defineProperty(rows, peer, {
       enumerable: true, value: { days, record: row.record, lastDay: row.lastDay, stage },
     });

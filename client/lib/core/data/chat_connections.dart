@@ -17,6 +17,8 @@ class ChatConnections extends ChangeNotifier {
   bool available = false;
   Timer? _timer;
   Timer? _debounce;
+  Timer? _expiry;
+  static const _dayMs = 86400000;
 
   ChatConnection? operator [](String peer) => _rows[peer];
 
@@ -30,6 +32,7 @@ class ChatConnections extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     _debounce?.cancel();
+    _expiry?.cancel();
     if (account.isEmpty) return;
     unawaited(refresh());
   }
@@ -47,12 +50,14 @@ class ChatConnections extends ChangeNotifier {
     }
     _loading = true;
     final generation = _generation;
+    final elapsed = Stopwatch()..start();
     try {
       final result = await _load();
       if (generation != _generation ||
           result is! Map ||
           result['connections'] is! Map) return;
       final entries = result['connections'] as Map;
+      final serverTime = result['serverTime'];
       final rows = <String, ChatConnection>{};
       for (final entry in entries.entries) {
         final data = entry.value;
@@ -66,18 +71,30 @@ class ChatConnections extends ChangeNotifier {
             record is int &&
             lastDay is int &&
             stage is int &&
-            days >= 0 &&
+            days >= 3 &&
             record >= days &&
-            stage >= 0 &&
-            stage <= 4) {
+            stage ==
+                (days >= 30
+                    ? 4
+                    : days >= 15
+                        ? 3
+                        : days >= 7
+                            ? 2
+                            : 1) &&
+            serverTime is int &&
+            (lastDay + 2) * _dayMs > serverTime + elapsed.elapsedMilliseconds) {
           rows[peer] =
               (days: days, record: record, lastDay: lastDay, stage: stage);
         }
       }
+      _expiry?.cancel();
       if (!available || !mapEquals(rows, _rows)) {
         _rows = rows;
         available = true;
         notifyListeners();
+      }
+      if (serverTime is int) {
+        _expireAt(serverTime + elapsed.elapsedMilliseconds);
       }
     } catch (_) {
       // Old relays and offline devices may keep the last known projection.
@@ -93,12 +110,31 @@ class ChatConnections extends ChangeNotifier {
     }
   }
 
+  void _expireAt(int now) {
+    if (_rows.isEmpty) return;
+    final boundary = _rows.values
+        .map((row) => (row.lastDay + 2) * _dayMs)
+        .reduce((a, b) => a < b ? a : b);
+    final delay = Duration(milliseconds: boundary > now ? boundary - now : 0);
+    final tick = Stopwatch()..start();
+    _expiry = Timer(delay, () {
+      final estimate = now + tick.elapsedMilliseconds;
+      final cutoff = estimate > boundary ? estimate : boundary;
+      _rows = Map.of(_rows)
+        ..removeWhere((_, row) => (row.lastDay + 2) * _dayMs <= cutoff);
+      notifyListeners();
+      _expireAt(cutoff);
+      unawaited(refresh());
+    });
+  }
+
   @override
   void dispose() {
     _generation++;
     _account = '';
     _timer?.cancel();
     _debounce?.cancel();
+    _expiry?.cancel();
     super.dispose();
   }
 }

@@ -175,7 +175,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
         result = { mediaId, total };
       } else {
         const m = await sealMessage(request.reply ? encodePayload(request.text, request.reply) : request.text,
-          [web.manifest], [nativeManifest], web.session, trust);
+          [web.manifest], [nativeManifest], web.session, trust, Date.now(), !decodeWebPayload(request.text).reaction);
         const sent = await operation(f, web, wc, 'send', m);
         if (!sent.result.accepted) throw Error('send rejected');
         result = { ref: messageRef(m) };

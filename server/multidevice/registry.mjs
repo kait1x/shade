@@ -2,10 +2,10 @@
 // the separate isolated HTTP/Socket.IO adapter.
 // No production data is read or changed. A real adapter must reuse encrypted,
 // atomic server storage and introduce separate device-scoped transport routes.
-import { connectionDay, connectionsFor, recordConnection, restoreMissingConnections } from './connections.mjs';
+import { connectionDay, connectionsFor, recordConnection, migrateConnections } from './connections.mjs';
 import { createPublicKey, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { check, hash, manifestText, deviceId, fingerprint, genesisText,
+import { CONNECTION_MESSAGE_PREFIX, check, hash, manifestText, deviceId, fingerprint, genesisText,
   pairingText, pairingTextV2, requestText, verify, verifyMessage, messageText, verifyGenesis, verifyHistory } from '../../client/web/protocol/device-v2.mjs';
 
 export const operationDigest = (operation, body = null) => hash(JSON.stringify([operation, body]));
@@ -39,7 +39,7 @@ async function validateRecoveryBackup(backup, genesis) {
 export async function createDeviceRegistry({ users, persist, snapshot, clock = Date.now, verifyGoogle, pairingV1 = true }) {
   check(users instanceof Map && typeof persist === 'function');
   // Additive snapshot: never rewrite users, legacy messages, tokens or keys.
-  let state = { format: 2, accounts: {}, queues: {}, receipts: {}, receiptAt: {}, delivery: {}, stickers: {}, retractions: {}, pushSubscriptions: {}, historyStaging: {},
+  let state = { format: 2, chatConnectionsVersion: 1, accounts: {}, queues: {}, receipts: {}, receiptAt: {}, delivery: {}, stickers: {}, retractions: {}, pushSubscriptions: {}, historyStaging: {},
     // Когортная миграция (D1): per-dialog routing journal. Аддитивная секция;
     // содержимым управляет migration.mjs через сериализованные транзакции.
     dialogRouting: { format: 1, dialogs: {} } };
@@ -85,7 +85,7 @@ export async function createDeviceRegistry({ users, persist, snapshot, clock = D
     state.pushSubscriptions ||= {};
     state.receiptAt ||= {};
     state.historyStaging ||= {};
-    restoreMissingConnections(state, clock());
+    migrateConnections(state, clock());
     // Когортный routing journal (D1): аддитивная секция, старые снапшоты без неё.
     state.dialogRouting ||= { format: 1, dialogs: {} };
     // Legacy-снапшоты без меток времени receipt: консервативно stamps временем
@@ -130,7 +130,9 @@ export async function createDeviceRegistry({ users, persist, snapshot, clock = D
     }
     next.receipts[receiptKey] = digest;
     next.receiptAt[receiptKey] = clock();
-    recordConnection(next, message.from, message.to, connectionDay(next.receiptAt[receiptKey]));
+    if (message.id.startsWith(CONNECTION_MESSAGE_PREFIX)) {
+      recordConnection(next, message.from, message.to, connectionDay(next.receiptAt[receiptKey]));
+    }
     next.delivery[receiptKey] = { from: message.from, devices: message.envelopes
       .filter(e => e.account === message.to).map(e => ({ account: e.account, id: e.deviceId, acknowledgedAt: null })) };
     return { accepted: true, duplicate: false };

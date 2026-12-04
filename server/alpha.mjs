@@ -688,7 +688,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     if (op === 'chat.connections') {
       check(body === null, 'Invalid connection request');
       await registry.authorizeRead(auth, await operationDigest(op, body));
-      result = { connections: registry.chatConnections(auth.account) };
+      result = { serverTime: Date.now(), connections: registry.chatConnections(auth.account) };
     } else if (isFeedOperation(op)) {
       await registry.authorize(auth, await operationDigest(op, body));
       result = await feed(op, body, auth.account);

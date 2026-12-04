@@ -15,6 +15,7 @@ import 'package:pointycastle/export.dart' as pc;
 
 import '../crypto_service.dart';
 import 'protocol.dart';
+import 'payload.dart';
 
 const int pbkdf2Iterations = 600000;
 const int maxTextBytes = 65536;
@@ -148,9 +149,17 @@ class DeviceV2Crypto {
     }
     envelopes.sort((a, b) =>
         '${a['account']}:${a['deviceId']}'.compareTo('${b['account']}:${b['deviceId']}'));
+    final decoded = decodePayload(text);
+    final media = decoded['media'] as Map?;
+    final qualifies = !self && decoded['reaction'] == null &&
+        (media == null
+            ? (decoded['text'] as String).trim().isNotEmpty
+            : media['index'] == (media['total'] as int) - 1);
+    // Keep the ID format compatible; the relay only sees this eligibility marker.
+    const connectionPrefix = '5348414445434f4e4e45435401';
     final message = <String, dynamic>{
       'version': 2,
-      'id': randomHex(32),
+      'id': qualifies ? connectionPrefix + randomHex(19) : randomHex(32),
       'from': senderLatest['account'],
       'deviceId': session.id,
       'to': recipientLatest['account'],

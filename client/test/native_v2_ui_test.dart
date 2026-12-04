@@ -740,13 +740,13 @@ void main() {
       const V2ChatSummary(peer: 'native_web', confirmed: true, lastText: 'Привет'),
     ];
     addTearDown(sync.dispose);
-    var days = 1;
+    var days = 3;
     late ChatConnections connections;
     await tester.pumpWidget(ProviderScope(
       overrides: [
         v2SyncProvider.overrideWithValue(sync),
         v2ChatConnectionsProvider.overrideWith((ref) =>
-          connections = ChatConnections(() async => {'connections': {'native_web': {
+          connections = ChatConnections(() async => {'serverTime': 20000 * 86400000, 'connections': {'native_web': {
             'days': days, 'record': 7, 'stage': days == 0 ? 0 : 1, 'lastDay': 20000,
           }}})..setAccount(sync.account)),
       ],
@@ -755,15 +755,11 @@ void main() {
     await tester.pumpAndSettle();
     final badge = find.byType(ShadeConnectionBadge);
     expect(badge, findsOneWidget);
-    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 1);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 3);
     days = 0;
     await connections.refresh();
     await tester.pumpAndSettle();
-    expect(tester.widget<ShadeConnectionBadge>(badge).value?.record, 7);
-    expect(tester.widget<ShadeConnectionBadge>(badge).value?.days, 0);
-    await tester.tap(badge);
-    await tester.pumpAndSettle();
-    expect(find.text('Рекорд: 7 дн.'), findsOneWidget);
+    expect(badge, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });

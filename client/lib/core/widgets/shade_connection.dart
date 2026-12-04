@@ -8,7 +8,7 @@ import 'shade_glass.dart';
 import 'shade_motion.dart';
 
 const _stages = ['Зарождение', 'Рост', 'Стабильность', 'Сила'];
-const _thresholds = ['1–2', '3–6', '7–29', '30+'];
+const _thresholds = ['3–6', '7–14', '15–29', '30+'];
 
 class ShadeConnectionBadge extends StatelessWidget {
   const ShadeConnectionBadge({

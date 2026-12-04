@@ -34,7 +34,6 @@ class ShadeSocialProfile extends StatefulWidget {
     this.openChat,
     this.contact,
     this.connection,
-    this.connectionAvailable = false,
     this.bottomPadding = 32,
   });
 
@@ -47,7 +46,6 @@ class ShadeSocialProfile extends StatefulWidget {
   final Future<void> Function()? openChat;
   final Widget? contact;
   final ChatConnection? connection;
-  final bool connectionAvailable;
   final double bottomPadding;
 
   @override
@@ -228,7 +226,7 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
                     color: ShadeColors.textPrimary,
                   ))),
           if (!_owner &&
-              (widget.connectionAvailable || widget.connection != null))
+              widget.connection != null)
             Padding(
               padding: const EdgeInsetsDirectional.only(start: 4),
               child:

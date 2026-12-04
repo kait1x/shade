@@ -2105,7 +2105,6 @@ class _PeerProfile extends StatelessWidget {
       openChat: openChat,
       request: c.dispatch,
       connection: c.connections[peer],
-      connectionAvailable: c.connections.available,
       collection: StickerCollection(username: peer, owner: false, backend: AlphaStickerBackend(c)),
       contact: Column(mainAxisSize: MainAxisSize.min, children: [
         if (statusLine != null) ListTile(title: Text(statusLine)),

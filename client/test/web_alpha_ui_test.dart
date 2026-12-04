@@ -452,8 +452,9 @@ void main() {
       actions.add({'action': action, 'payload': payload});
       if (action == 'chat.connections') {
         return {
+          'serverTime': 20000 * 86400000,
           'connections': {
-            'bob': {'days': 7, 'record': 10, 'lastDay': 20000, 'stage': 3}
+            'bob': {'days': 7, 'record': 10, 'lastDay': 20000, 'stage': 2}
           }
         };
       }
