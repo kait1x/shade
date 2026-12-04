@@ -685,7 +685,11 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
       return res.json(await registry.install(manifest, body.proofs || [], body.genesis || null));
     }
     let result;
-    if (isFeedOperation(op)) {
+    if (op === 'chat.connections') {
+      check(body === null, 'Invalid connection request');
+      await registry.authorizeRead(auth, await operationDigest(op, body));
+      result = { connections: registry.chatConnections(auth.account) };
+    } else if (isFeedOperation(op)) {
       await registry.authorize(auth, await operationDigest(op, body));
       result = await feed(op, body, auth.account);
       if (op === 'feed.video' && body?.stream === true) {

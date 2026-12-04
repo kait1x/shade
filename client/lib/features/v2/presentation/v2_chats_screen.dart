@@ -167,7 +167,8 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
     final groups = List.generate(3, (_) => <V2ChatSummary>[]);
     for (final chat in state.filtered) {
       final unread = chat.peer == account ? 0 : chat.unread;
-      if (_filter.includes(unreadCount: unread, favorite: _preferences.favorite(chat.peer))) {
+      if (_filter.includes(
+          unreadCount: unread, favorite: _preferences.favorite(chat.peer))) {
         groups[_preferences.order(chat.peer)].add(chat);
       }
     }
@@ -434,6 +435,10 @@ class _ChatTileState extends State<_ChatTile> {
                 ? 'Вы: ${chat.lastText}'
                 : chat.lastText!;
         return ShadeChatRow(
+          connection: isSelf
+              ? null
+              : ref.watch(v2ChatConnectionsProvider
+                  .select((value) => value[chat.peer])),
           title: title,
           preview: preview,
           time: chat.lastAt,

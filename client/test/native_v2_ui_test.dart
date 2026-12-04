@@ -4,6 +4,9 @@
 /// queued/blocked/sent, отсутствие дублей после повторных sync-циклов.
 library;
 
+import 'package:shade/core/data/chat_connections.dart';
+import 'package:shade/core/widgets/shade_connection.dart';
+import 'package:shade/features/v2/presentation/v2_social.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -570,7 +573,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final dock = find.byType(ShadeTabDock);
-      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.descendant(of: dock, matching: find.byType(BackdropFilter)), findsOneWidget);
       expect(find.descendant(of: dock, matching: find.byType(ClipRRect)),
           findsOneWidget);
 
@@ -729,6 +732,37 @@ void main() {
         find.byKey(const Key('v2-chat-search')), 'нет_такого');
     await tester.pumpAndSettle();
     expect(find.text('Ничего не найдено'), findsOneWidget);
+  });
+
+  testWidgets('Android chat rows update the connection on a new projection',
+      (tester) async {
+    final sync = FakeSync()..chatList = [
+      const V2ChatSummary(peer: 'native_web', confirmed: true, lastText: 'Привет'),
+    ];
+    addTearDown(sync.dispose);
+    var days = 1;
+    late ChatConnections connections;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        v2SyncProvider.overrideWithValue(sync),
+        v2ChatConnectionsProvider.overrideWith((ref) =>
+          connections = ChatConnections(() async => {'connections': {'native_web': {
+            'days': days, 'record': 7, 'stage': days == 0 ? 0 : 1, 'lastDay': 20000,
+          }}})..setAccount(sync.account)),
+      ],
+      child: const MaterialApp(home: V2ChatsScreen()),
+    ));
+    await tester.pumpAndSettle();
+    final badge = find.byType(ShadeConnectionBadge);
+    expect(badge, findsOneWidget);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value.days, 1);
+    days = 0;
+    await connections.refresh();
+    await tester.pumpAndSettle();
+    expect(tester.widget<ShadeConnectionBadge>(badge).value.record, 7);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value.days, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   testWidgets('список чатов: empty и error с повтором', (tester) async {

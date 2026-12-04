@@ -1,5 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
+import 'package:shade/core/widgets/shade_connection.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shade/core/widgets/shade_chat_list.dart';
@@ -327,6 +328,82 @@ void main() {
       expect(pill.right, greaterThanOrEqualTo(caption.right));
       expect(pill.bottom, greaterThanOrEqualTo(caption.bottom));
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PWA shows and refreshes the same connection in the chat list',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var days = 1;
+    final controller = AlphaController((action, _) async {
+      if (action == 'chat.connections') {
+        return {'connections': {'bobby': {
+          'days': days, 'record': days, 'stage': days >= 3 ? 2 : 1, 'lastDay': 20000,
+        }}};
+      }
+      return null;
+    });
+    final snapshot = {
+      'account': 'alice', 'connected': true,
+      'peers': [{'account': 'bobby', 'pinned': true}],
+    };
+    controller.apply(snapshot);
+    await tester.pumpWidget(ShadeAlphaApp(controller: controller));
+    await tester.pumpAndSettle();
+    final badge = find.byType(ShadeConnectionBadge);
+    expect(badge, findsOneWidget);
+    expect(tester.widget<ShadeConnectionBadge>(badge).value.days, 1);
+    days = 3;
+    controller.apply(snapshot);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ShadeConnectionBadge>(badge).value.days, 3);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  testWidgets('Connection stages, fading and reduced motion at narrow width',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    Future<void> show(int days, int stage, {bool reduced = false}) =>
+        tester.pumpWidget(MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+                disableAnimations: reduced,
+                textScaler: TextScaler.linear(1.5)),
+            child: Scaffold(
+              body: Column(children: [
+                ShadeConnectionBadge(
+                    value: (days: days, record: 30, lastDay: 20000, stage: stage)),
+                ShadeConnectionCard(
+                    value: (days: days, record: 30, lastDay: 20000, stage: stage)),
+              ]),
+            ),
+          ),
+        ));
+
+    await show(1, 1);
+    final badgeTransitions = find.descendant(
+        of: find.byType(ShadeConnectionBadge),
+        matching: find.byType(ScaleTransition));
+    expect(find.text('Зарождение'), findsOneWidget);
+    await show(3, 2);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Рост'), findsOneWidget);
+    expect(badgeTransitions, findsNWidgets(2));
+    await tester.pumpAndSettle();
+    await show(7, 3);
+    expect(find.text('Стабильность'), findsOneWidget);
+    await show(30, 4, reduced: true);
+    expect(find.text('Сила'), findsOneWidget);
+    expect(badgeTransitions, findsNothing);
+    await show(0, 0, reduced: true);
+    expect(find.bySemanticsLabel('Связь угасла'), findsOneWidget);
+    expect(find.text('Рекорд: 30 дн.'), findsOneWidget);
+    expect(find.text('Связь притихла. Рекорд сохраняется.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

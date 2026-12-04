@@ -560,6 +560,7 @@ class _ChatsState extends State<_Chats> {
                                   ? '📷 Фото'
                                   : null);
                       return ShadeChatRow(
+                        connection: isSelf ? null : c.connections[peer],
                         key: ValueKey(peer),
                         title: isSelf ? 'Избранное' : c.peerName(peer),
                         preview: text == null
@@ -2087,6 +2088,8 @@ class _PeerProfile extends StatelessWidget {
       avatar: AccountAvatar(controller: c, account: peer, size: 68),
       back: openChat,
       request: c.dispatch,
+      connection: c.connections[peer],
+      connectionAvailable: c.connections.available,
       collection: StickerCollection(username: peer, owner: false, backend: AlphaStickerBackend(c)),
       contact: Column(mainAxisSize: MainAxisSize.min, children: [
         if (statusLine != null) ListTile(title: Text(statusLine)),

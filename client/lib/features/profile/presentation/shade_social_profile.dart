@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../core/data/chat_connections.dart';
+import '../../../core/widgets/shade_connection.dart';
+import '../../../core/widgets/shade_glass.dart';
 import '../../../core/services/message_image.dart';
 import '../../../core/theme/shade_theme.dart';
 import '../../../core/widgets/shade_logo.dart';
@@ -29,6 +32,8 @@ class ShadeSocialProfile extends StatefulWidget {
     this.settings,
     this.back,
     this.contact,
+    this.connection,
+    this.connectionAvailable = false,
     this.bottomPadding = 32,
   });
 
@@ -39,6 +44,8 @@ class ShadeSocialProfile extends StatefulWidget {
   final Future<void> Function(BuildContext)? editName, editAvatar;
   final VoidCallback? settings, back;
   final Widget? contact;
+  final ChatConnection? connection;
+  final bool connectionAvailable;
   final double bottomPadding;
 
   @override
@@ -109,14 +116,18 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _ProfileEditor(
-        profile: profile,
-        banner: _banner,
-        request: widget.request,
-        editName: widget.editName,
-        editAvatar: widget.editAvatar,
-      ),
+      backgroundColor: Colors.transparent,
+      sheetAnimationStyle: ShadeMotion.sheet(context),
+      builder: (_) => ShadeFrosted(
+          blur: true,
+          radius: 24,
+          child: _ProfileEditor(
+            profile: profile,
+            banner: _banner,
+            request: widget.request,
+            editName: widget.editName,
+            editAvatar: widget.editAvatar,
+          )),
     );
     if (mounted && result != null) {
       _generation++;
@@ -240,6 +251,8 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
         if (_owner)
           Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             Expanded(
+                child: ShadeFrosted(
+              radius: 12,
               child: OutlinedButton(
                 onPressed: _edit,
                 style: OutlinedButton.styleFrom(
@@ -259,21 +272,24 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
                           textAlign: TextAlign.center)),
                 ]),
               ),
-            ),
+            )),
             const SizedBox(width: 8),
             SizedBox.square(
-              dimension: 48,
-              child: IconButton.outlined(
-                tooltip: 'Поделиться',
-                onPressed:
-                    widget.tag.startsWith('@') ? () => _share(context) : null,
-                icon: const Icon(Icons.ios_share_rounded, size: 18),
-                style: IconButton.styleFrom(
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
-              ),
-            ),
+                dimension: 48,
+                child: ShadeFrosted(
+                  radius: 12,
+                  child: IconButton.outlined(
+                    tooltip: 'Поделиться',
+                    onPressed: widget.tag.startsWith('@')
+                        ? () => _share(context)
+                        : null,
+                    icon: const Icon(Icons.ios_share_rounded, size: 18),
+                    style: IconButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                )),
           ])
         else
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -289,46 +305,58 @@ class _ShadeSocialProfileState extends State<ShadeSocialProfile> {
                         context: context,
                         useSafeArea: true,
                         isScrollControlled: true,
-                        showDragHandle: true,
-                        builder: (_) => ConstrainedBox(
-                          constraints: BoxConstraints(
-                              maxHeight:
-                                  MediaQuery.sizeOf(context).height * .72),
-                          child: SingleChildScrollView(child: widget.contact!),
-                        ),
+                        backgroundColor: Colors.transparent,
+                        sheetAnimationStyle: ShadeMotion.sheet(context),
+                        builder: (_) => ShadeFrosted(
+                            blur: true,
+                            radius: 24,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                  maxHeight:
+                                      MediaQuery.sizeOf(context).height * .72),
+                              child:
+                                  SingleChildScrollView(child: widget.contact!),
+                            )),
                       ),
                   child: const Text('Настройки контакта')),
           ]),
+        if (!_owner && widget.connectionAvailable)
+          Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 4),
+            child: ShadeConnectionCard(value: widget.connection),
+          ),
         const SizedBox(height: 9),
         const Divider(height: 1, color: ShadeColors.greyBorder),
-        Stack(alignment: Alignment.bottomCenter, children: [
-          Row(children: [
-            for (final (index, label) in const [
-              (0, 'Публикации'),
-              (1, 'Медиа'),
-              (2, 'Подарки')
-            ])
-              Expanded(child: _tab(context, index, label)),
-          ]),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: AnimatedAlign(
-                duration: ShadeMotion.duration(context, 230),
-                curve: Curves.easeInOutCubic,
-                alignment: AlignmentDirectional((_section - 1) * .75, 1),
-                child: FractionallySizedBox(
-                  widthFactor: .11,
-                  child: Container(
-                    height: 2,
-                    decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(2)),
+        ShadeFrosted(
+            radius: 12,
+            child: Stack(alignment: Alignment.bottomCenter, children: [
+              Row(children: [
+                for (final (index, label) in const [
+                  (0, 'Публикации'),
+                  (1, 'Медиа'),
+                  (2, 'Подарки')
+                ])
+                  Expanded(child: _tab(context, index, label)),
+              ]),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedAlign(
+                    duration: ShadeMotion.duration(context, 230),
+                    curve: Curves.easeInOutCubic,
+                    alignment: AlignmentDirectional((_section - 1) * .75, 1),
+                    child: FractionallySizedBox(
+                      widthFactor: .11,
+                      child: Container(
+                        height: 2,
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(2)),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ]),
+            ])),
         const Divider(height: 1, color: ShadeColors.greyBorder),
         const SizedBox(height: 12),
       ])),
@@ -447,14 +475,16 @@ class _ProfileIcon extends StatelessWidget {
   final VoidCallback pressed;
 
   @override
-  Widget build(BuildContext context) => IconButton(
+  Widget build(BuildContext context) => ShadeFrosted(
+      blur: true,
+      radius: 24,
+      child: IconButton(
         tooltip: label,
         onPressed: pressed,
         icon: Icon(icon, size: 21),
         style: IconButton.styleFrom(
-            backgroundColor: const Color(0xbb111113),
-            foregroundColor: Colors.white),
-      );
+            backgroundColor: Colors.transparent, foregroundColor: Colors.white),
+      ));
 }
 
 class _Banner extends StatelessWidget {

@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import '../data/chat_connections.dart';
+import 'shade_connection.dart';
+import 'shade_glass.dart';
 import 'package:flutter/material.dart';
 
 import 'package:shade/core/theme/shade_theme.dart';
@@ -170,18 +173,22 @@ class ShadeComposeButton extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox.square(
         dimension: 48,
         child: ShadeTapScale(
-          child: FloatingActionButton(
-            key: const ValueKey('v2-compose'),
-            heroTag: null,
-            tooltip: 'Новый чат',
-            elevation: 1,
-            backgroundColor: context.shadeColor(ShadeColors.textPrimary),
-            foregroundColor: context.shadeColor(ShadeColors.black),
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            onPressed: onPressed,
-            child: const Icon(Icons.edit_outlined, size: 20),
-          ),
+          child: ShadeFrosted(
+              blur: true,
+              radius: 16,
+              child: FloatingActionButton(
+                key: const ValueKey('v2-compose'),
+                heroTag: null,
+                tooltip: 'Новый чат',
+                elevation: 0,
+                highlightElevation: 0,
+                backgroundColor: Colors.transparent,
+                foregroundColor: context.shadeColor(ShadeColors.textPrimary),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+                onPressed: onPressed,
+                child: const Icon(Icons.edit_outlined, size: 20),
+              )),
         ),
       );
 }
@@ -199,6 +206,7 @@ class ShadeChatRow extends StatelessWidget {
     this.time,
     this.status,
     this.typingUntil,
+    this.connection,
     this.pinned = false,
     this.favorite = false,
     this.onAction,
@@ -212,6 +220,7 @@ class ShadeChatRow extends StatelessWidget {
   final int? time;
   final String? status;
   final int? typingUntil;
+  final ChatConnection? connection;
   final bool pinned, favorite;
   final ValueChanged<ShadeChatAction>? onAction;
 
@@ -241,8 +250,8 @@ class ShadeChatRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(children: [
-                    Expanded(
-                        child: Text(title,
+                    Expanded(child: Row(children: [
+                      Flexible(child: Text(title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -252,6 +261,12 @@ class ShadeChatRow extends StatelessWidget {
                                 fontWeight: unread
                                     ? FontWeight.w700
                                     : FontWeight.w600))),
+                    if (connection case final value?)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 6, end: 5),
+                        child: ShadeConnectionBadge(value: value),
+                      ),
+                    ])),
                     if (pinned || favorite)
                       Padding(
                         padding: const EdgeInsets.only(right: 5),

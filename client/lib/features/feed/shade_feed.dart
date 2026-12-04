@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/services/message_image.dart';
 import '../../core/widgets/avatar_view.dart';
 import '../../core/widgets/shade_motion.dart';
+import '../../core/widgets/shade_glass.dart';
 import 'post_video.dart';
 
 typedef FeedRequest = Future<Object?> Function(String, Map<String, dynamic>);
@@ -508,7 +509,9 @@ class _MediaTileState extends State<_MediaTile> {
                                   const CloseButton(color: Colors.white),
                                 ]),
                           )),
-                  child: Image.memory(bytes, fit: BoxFit.cover),
+                  child: ClipRRect(
+                      borderRadius: BorderRadius.circular(9),
+                      child: Image.memory(bytes, fit: BoxFit.cover)),
                 ));
           },
         ));
@@ -557,82 +560,95 @@ class _PostCardState extends State<_PostCard> {
     final author = post['author'] as String;
     final time = DateTime.fromMillisecondsSinceEpoch(post['createdAt'] as int);
     final locale = MaterialLocalizations.of(context);
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListTile(
-            onTap: widget.onAuthor,
-            leading: widget.avatar,
-            title: Text(_handleLabel(
-                post.containsKey('handle') ? post['handle'] as String? : author,
-                author)),
-            subtitle: Text(
-                '${locale.formatShortDate(time)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(time))}'),
-            trailing: widget.onDelete == null
-                ? null
-                : IconButton(
-                    tooltip: 'Удалить публикацию',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: widget.onDelete,
+    return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: ShadeFrosted(
+            child: Material(
+                type: MaterialType.transparency,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ListTile(
+                        onTap: widget.onAuthor,
+                        leading: widget.avatar,
+                        title: Text(_handleLabel(
+                            post.containsKey('handle')
+                                ? post['handle'] as String?
+                                : author,
+                            author)),
+                        subtitle: Text(
+                            '${locale.formatShortDate(time)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(time))}'),
+                        trailing: widget.onDelete == null
+                            ? null
+                            : IconButton(
+                                tooltip: 'Удалить публикацию',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: widget.onDelete,
+                              ),
+                      ),
+                      if ((post['text'] as String).isNotEmpty)
+                        Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                            child: SelectableText(post['text'] as String)),
+                      if (widget.post['hasVideo'] == true)
+                        TextButton.icon(
+                          onPressed: () => showPostVideo(context,
+                              widget.request, widget.post['id'] as String),
+                          icon: const Icon(Icons.play_circle_outline_rounded),
+                          label: const Text('Воспроизвести видео'),
+                        ),
+                      if (_photo != null)
+                        FutureBuilder<Uint8List>(
+                          future: _photo,
+                          builder: (context, snapshot) {
+                            if (snapshot.hasError) {
+                              return TextButton(
+                                  onPressed: () =>
+                                      setState(() => _photo = _loadPhoto()),
+                                  child: const Text('Повторить загрузку фото'));
+                            }
+                            final photo = snapshot.data;
+                            return photo == null
+                                ? const SizedBox(
+                                    height: 130,
+                                    child: Center(
+                                        child: CircularProgressIndicator()))
+                                : ConstrainedBox(
+                                    constraints:
+                                        const BoxConstraints(maxHeight: 520),
+                                    child: Image.memory(photo,
+                                        fit: BoxFit.contain,
+                                        semanticLabel: 'Фото публикации'),
+                                  );
+                          },
+                        ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Semantics(
+                          selected: liked,
+                          child: Tooltip(
+                            message: liked ? 'Убрать лайк' : 'Нравится',
+                            child: TextButton.icon(
+                              onPressed: widget.onLike,
+                              icon: Icon(
+                                  liked
+                                      ? Icons.favorite
+                                      : Icons.favorite_border,
+                                  color: liked
+                                      ? Theme.of(context).colorScheme.error
+                                      : null),
+                              label: Text('${post['likes']}',
+                                  semanticsLabel:
+                                      '${liked ? 'Убрать лайк' : 'Нравится'}, ${post['likes']}'),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-          ),
-          if ((post['text'] as String).isNotEmpty)
-            Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: SelectableText(post['text'] as String)),
-          if (widget.post['hasVideo'] == true)
-            TextButton.icon(
-              onPressed: () => showPostVideo(
-                  context, widget.request, widget.post['id'] as String),
-              icon: const Icon(Icons.play_circle_outline_rounded),
-              label: const Text('Воспроизвести видео'),
-            ),
-          if (_photo != null)
-            FutureBuilder<Uint8List>(
-              future: _photo,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return TextButton(
-                      onPressed: () => setState(() => _photo = _loadPhoto()),
-                      child: const Text('Повторить загрузку фото'));
-                }
-                final photo = snapshot.data;
-                return photo == null
-                    ? const SizedBox(
-                        height: 130,
-                        child: Center(child: CircularProgressIndicator()))
-                    : ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 520),
-                        child: Image.memory(photo,
-                            fit: BoxFit.contain,
-                            semanticLabel: 'Фото публикации'),
-                      );
-              },
-            ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Semantics(
-              selected: liked,
-              child: Tooltip(
-                message: liked ? 'Убрать лайк' : 'Нравится',
-                child: TextButton.icon(
-                  onPressed: widget.onLike,
-                  icon: Icon(liked ? Icons.favorite : Icons.favorite_border,
-                      color:
-                          liked ? Theme.of(context).colorScheme.error : null),
-                  label: Text('${post['likes']}',
-                      semanticsLabel:
-                          '${liked ? 'Убрать лайк' : 'Нравится'}, ${post['likes']}'),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+                ))));
   }
 }
 

@@ -35,56 +35,52 @@ class ShadeTabDock extends StatelessWidget {
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 416),
-          child: ClipRRect(
-            borderRadius: shape,
-            // The controls sit above black safe space. The tint and rim
-            // supply depth without an offscreen blur pass while scrolling.
-            child: DecoratedBox(
-              decoration: ShadeGlass.graphite(shape, light: light),
-              child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Stack(children: [
-                  Positioned.fill(
-                    child: AnimatedAlign(
-                      key: const ValueKey('shade-dock-selection'),
-                      duration: duration,
-                      curve: Curves.easeOutCubic,
-                      alignment: AlignmentDirectional(
-                        2 * selectedIndex / (_destinations.length - 1) - 1,
-                        0,
-                      ),
-                      child: FractionallySizedBox(
-                        widthFactor: 1 / _destinations.length,
-                        heightFactor: 1,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 2, vertical: 1),
-                          child: DecoratedBox(
-                            key: const ValueKey('shade-dock-pill'),
-                            decoration: BoxDecoration(
-                              color: light
-                                  ? const Color(0xFFE0E5EA)
-                                  : const Color(0x23FFFFFF),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                  color: light
-                                      ? const Color(0xFFD2D8DE)
-                                      : const Color(0x18FFFFFF)),
-                            ),
+          child: ShadeFrosted(
+            radius: shape.topLeft.x,
+            blur: true,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Stack(children: [
+                Positioned.fill(
+                  child: AnimatedAlign(
+                    key: const ValueKey('shade-dock-selection'),
+                    duration: duration,
+                    curve: Curves.easeOutCubic,
+                    alignment: AlignmentDirectional(
+                      2 * selectedIndex / (_destinations.length - 1) - 1,
+                      0,
+                    ),
+                    child: FractionallySizedBox(
+                      widthFactor: 1 / _destinations.length,
+                      heightFactor: 1,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 2, vertical: 1),
+                        child: DecoratedBox(
+                          key: const ValueKey('shade-dock-pill'),
+                          decoration: BoxDecoration(
+                            color: light
+                                ? const Color(0xFFE0E5EA)
+                                : const Color(0x23FFFFFF),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                                color: light
+                                    ? const Color(0xFFD2D8DE)
+                                    : const Color(0x18FFFFFF)),
                           ),
                         ),
                       ),
                     ),
                   ),
-                  Material(
-                    type: MaterialType.transparency,
-                    child: Row(children: [
-                      for (var index = 0; index < _destinations.length; index++)
-                        Expanded(child: _tile(context, index)),
-                    ]),
-                  ),
-                ]),
-              ),
+                ),
+                Material(
+                  type: MaterialType.transparency,
+                  child: Row(children: [
+                    for (var index = 0; index < _destinations.length; index++)
+                      Expanded(child: _tile(context, index)),
+                  ]),
+                ),
+              ]),
             ),
           ),
         ),

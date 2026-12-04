@@ -1,12 +1,25 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
+import 'package:shade/core/data/chat_connections.dart';
 import 'package:shade/core/widgets/avatar_frame.dart';
 
 /// Presentation-only projection. The existing JS client owns keys, encrypted
 /// storage, transport, queue and recipient acknowledgements.
 class AlphaController extends ChangeNotifier {
-  AlphaController(this.dispatch);
+  AlphaController(this.dispatch) {
+    connections = ChatConnections(() => dispatch('chat.connections', const {}))
+      ..addListener(notifyListeners);
+  }
+
+  late final ChatConnections connections;
+
+  @override
+  void dispose() {
+    connections.dispose();
+    super.dispose();
+  }
+
   final Future<Object?> Function(String action, Map<String, dynamic> payload)
       dispatch;
   Uint8List? _avatarBytes;
@@ -127,8 +140,11 @@ class AlphaController extends ChangeNotifier {
     final retainMessages = value['messagesUnchanged'] == true &&
         value['account'] == data['account'] &&
         !value.containsKey('messages');
+    final reconnecting = value['connected'] == true && !connected;
     data = value;
+    connections.setAccount(account);
     if (!retainMessages) {
+      if (connections.available) connections.schedule();
       _messages = List.unmodifiable(_maps(data['messages']));
       _byPeer.clear();
       for (final message in _messages) {
@@ -144,6 +160,7 @@ class AlphaController extends ChangeNotifier {
             (a, b) => (a['createdAt'] as num).compareTo(b['createdAt'] as num));
       }
     }
+    if (reconnecting && !connections.available) connections.refresh();
     _unread.clear();
     notifyListeners();
   }

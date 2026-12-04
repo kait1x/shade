@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
+import 'package:shade/core/widgets/shade_glass.dart';
 import 'repository.dart';
 import 'vinyl.dart';
 import 'aluminium.dart';
@@ -361,12 +362,13 @@ class _CollectionState extends State<StickerCollection> {
               itemBuilder: (ctx, i) => Row(children: [
                     for (final e in entries.skip(i * 2).take(2))
                       Expanded(
-                          child: Card(
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(18)),
-                              child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
+                          child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: ShadeFrosted(
+                                  child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
                                     InkWell(
                                         onTap: () => inspectGroup(e.value),
                                         child: stamp(e.key)),
@@ -388,7 +390,7 @@ class _CollectionState extends State<StickerCollection> {
                                                 },
                                           child: const Text('Наклеить на стену',
                                               textAlign: TextAlign.center))
-                                  ])))
+                                  ]))))
                   ]))),
       Text('${page + 1} / $pages')
     ]);

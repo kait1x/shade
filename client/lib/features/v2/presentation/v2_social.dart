@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:shade/core/data/chat_connections.dart';
 import 'package:flutter/material.dart';
 import 'package:shade/features/profile/presentation/shade_social_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,6 +52,12 @@ class V2Social implements StickerBackend {
           privateKey: repo.session.signingPrivateKey);
   Future<Object?> feed(String operation, Map<String, dynamic> body) =>
       repo.transport.operation(operation, body,
+          account: repo.account,
+          id: repo.session.id,
+          privateKey: repo.session.signingPrivateKey);
+
+  Future<Object?> connections() =>
+      repo.transport.operation('chat.connections', null,
           account: repo.account,
           id: repo.session.id,
           privateKey: repo.session.signingPrivateKey);
@@ -183,6 +190,21 @@ final v2SocialProvider = Provider<V2Social?>((ref) {
       ? null
       : V2Social(repo, ref.read(databaseServiceProvider));
 });
+final v2ChatConnectionsProvider =
+    ChangeNotifierProvider.autoDispose<ChatConnections>((ref) {
+  final social = ref.watch(v2SocialProvider);
+  final sync = ref.watch(v2SyncProvider);
+  final connections = ChatConnections(
+    () async => await social?.connections(),
+  );
+  if (social != null) {
+    connections.setAccount(social.repo.account);
+    final subscription = sync?.changes.listen((_) => connections.schedule());
+    ref.onDispose(() => subscription?.cancel());
+  }
+  return connections;
+});
+
 final v2PublicSessionProvider =
     FutureProvider.autoDispose<Map<String, dynamic>?>((ref) async {
   final social = ref.watch(v2SocialProvider);
@@ -307,6 +329,10 @@ class _PeerProfileState extends ConsumerState<PeerProfile> {
               frame: profile?.frame ?? AvatarFrame.none),
           back: () => Navigator.pop(context),
           request: social.feed,
+          connection: ref
+              .watch(v2ChatConnectionsProvider.select((value) => value[peer])),
+          connectionAvailable: ref.watch(
+              v2ChatConnectionsProvider.select((value) => value.available)),
           collection:
               StickerCollection(username: peer, owner: false, backend: social),
           contact: Column(mainAxisSize: MainAxisSize.min, children: [

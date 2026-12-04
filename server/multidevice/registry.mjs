@@ -2,6 +2,7 @@
 // the separate isolated HTTP/Socket.IO adapter.
 // No production data is read or changed. A real adapter must reuse encrypted,
 // atomic server storage and introduce separate device-scoped transport routes.
+import { connectionDay, connectionsFor, recordConnection } from './connections.mjs';
 import { createPublicKey, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { check, hash, manifestText, deviceId, fingerprint, genesisText,
@@ -128,6 +129,7 @@ export async function createDeviceRegistry({ users, persist, snapshot, clock = D
     }
     next.receipts[receiptKey] = digest;
     next.receiptAt[receiptKey] = clock();
+    recordConnection(next, message.from, message.to, connectionDay(next.receiptAt[receiptKey]));
     next.delivery[receiptKey] = { from: message.from, devices: message.envelopes
       .filter(e => e.account === message.to).map(e => ({ account: e.account, id: e.deviceId, acknowledgedAt: null })) };
     return { accepted: true, duplicate: false };
@@ -146,6 +148,7 @@ export async function createDeviceRegistry({ users, persist, snapshot, clock = D
   }
   return {
     exportSnapshot: () => structuredClone(state),
+    chatConnections: account => connectionsFor(state, account, connectionDay(clock())),
     feedSnapshot: () => structuredClone(state.feed),
     socialProfile: account => structuredClone(state.socialProfiles?.['@' + account]),
     deviceIds: account => current(state, account)?.devices.map(device => device.id) || [],
