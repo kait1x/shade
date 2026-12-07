@@ -282,27 +282,6 @@ class AlphaTransport {
               body: {'genesis': genesis, 'manifest': manifest})
           as Map<String, dynamic>;
 
-  /// RSA-rotation (v1 RSA-2048 → v2 RSA-4096): одноразовый nonce и fingerprint
-  /// старого корня. Сервер отдаёт их только для prepared rotation_required.
-  Future<Map<String, dynamic>> rotationChallenge(String account) async =>
-      await _send('POST', '/api/v2/session/rotation-challenge',
-          body: {'account': account}) as Map<String, dynamic>;
-
-  /// Enrollment новой идентичности с аттестацией, подписанной СТАРЫМ ключом.
-  Future<Map<String, dynamic>> legacyRotation(
-          String account,
-          String nonce,
-          Map<String, dynamic> attestation,
-          Map<String, dynamic> genesis,
-          Map<String, dynamic> manifest) async =>
-      await _send('POST', '/api/v2/legacy-rotation', body: {
-        'account': account,
-        'nonce': nonce,
-        'attestation': attestation,
-        'genesis': genesis,
-        'manifest': manifest
-      }) as Map<String, dynamic>;
-
   Future<Map<String, dynamic>> _proof(
       String operation, String account, String id, String privateKey) async {
     final challenge = await _send('POST', '/api/v2/challenge',
@@ -407,25 +386,6 @@ class AlphaTransport {
           account: account,
           id: id,
           privateKey: privateKey))['retractions'] as List<dynamic>;
-
-  /// One-way мост v1: недошедшие offline-сообщения v1 для переведённого
-  /// аккаунта. Ciphertext {k,d} зашифрован исходным RSA (primary) — сервер
-  /// его не расшифровывает. ACK идемпотентен по v1 message ID.
-  Future<List<dynamic>> legacyInbox(
-          {required String account,
-          required String id,
-          required String privateKey}) async =>
-      await operation('legacy.inbox', null,
-          account: account, id: id, privateKey: privateKey) as List<dynamic>;
-
-  Future<Map<String, dynamic>> legacyAck(List<String> ids,
-          {required String account,
-          required String id,
-          required String privateKey}) async =>
-      await operation('legacy.ack', ids,
-          account: account,
-          id: id,
-          privateKey: privateKey) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> directory(String targetAccount,
       {required String account,

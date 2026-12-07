@@ -9,7 +9,7 @@
 ///    createdAt (timestamp), from/to (peer/direction), reply (значения v1
 ///    {s,t} переносятся в {from,text} без потери содержимого);
 ///  - дедуп по ref `v1:<peer>:<id>` — тому же пространству, что использует
-///    мост (syncLegacyInbox), поэтому одна и та же запись не появится дважды;
+///    бывший мост v1, поэтому одна и та же запись не появится дважды;
 ///  - курсор + долговечный журнал: сбой посередине продолжает импорт с
 ///    последней зафиксированной позиции, повторная обработка батча отсекается
 ///    дедупом по ref (без дублей и без потери);
@@ -101,7 +101,7 @@ class V1HistoryImporter {
     this.batchSize = 100,
   }) : assert(batchSize > 0, 'batchSize должен быть положительным');
 
-  /// Импорт истории репозитория после enrollLegacy/enrollWithRotation.
+  /// Импорт истории репозитория после enrollLegacy.
   factory V1HistoryImporter.forRepository(V2ChatRepository repository,
           {required DatabaseService database, int batchSize = 100}) =>
       V1HistoryImporter(

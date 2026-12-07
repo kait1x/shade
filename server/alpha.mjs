@@ -17,15 +17,13 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const webPush = require('web-push');
 import { createAuthProof } from './auth-proof.js';
-import { createDeviceRegistry, operationDigest, legacyRoot } from './multidevice/registry.mjs';
+import { createDeviceRegistry, operationDigest } from './multidevice/registry.mjs';
 import { createV2Stickers } from './multidevice/v2-stickers.mjs';
 import { createFeed, feedVideoPath, isFeedOperation } from './multidevice/feed.mjs';
 import { createPublicHandles } from './multidevice/public-handles.mjs';
 import { createAdminServer } from './admin.mjs';
-import { check, ACCOUNT, verify, requestText, hash, manifestText, genesisText, verifyRotation, publicKey } from '../client/web/protocol/device-v2.mjs';
+import { check, ACCOUNT, verify, requestText, hash, manifestText, genesisText, publicKey } from '../client/web/protocol/device-v2.mjs';
 import { alphaStore } from './multidevice/alpha-store.mjs';
-import { openV1Source, validateLegacyUser } from './multidevice/v1-source.mjs';
-import { createMigration, DIALOG_ERROR_CODES } from './multidevice/migration.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const token = () => randomBytes(32).toString('hex');
@@ -41,7 +39,7 @@ const RECOVERY_WINDOW_MS = 60 * 60 * 1000, RECOVERY_LIMIT = 5;
 export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
   clientId = '', clientSecret = '', oauthProvider, verifyGoogle, legacyUsers = new Map(), tls,
   vapidKeys = null, pushSender = null, pushAllowedHosts = null, androidPushSender = null,
-  legacySource = null, guardFile = null, bridgeAckFile = null, reverseReplayFile = null, checkpointDir = null, checkpointKeep = 20,
+  checkpointDir = null, checkpointKeep = 20,
   allowedOrigins = [], oauthAllowlist = [], handoffTtlMs = 60000,
   recoverySessionMs = RECOVERY_SESSION_MS_MAX, compactSnapshots = true, publicHandleAssignments = {} } = {}) {
   const publicHandles = createPublicHandles(publicHandleAssignments);
@@ -130,27 +128,18 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
       return verifier.googleProfile(tokens.id_token);
     },
   };
-  // Optional READ-ONLY bridge to a v1 data directory (staging copy or, with
-  // owner approval, production). The alpha store never writes into it; the
-  // migration engine only adds v2 snapshot sections and drains pending queues.
-  let source = null;
-  try {
-    if (legacySource?.dataDir) source = await openV1Source(legacySource.dataDir, { secret: legacySource.secret });
-  } catch (error) { await store.close(); throw error; }
-  let registry, migration = null;
+  // Migrated v1 accounts keep their original (or rotated) RSA root. Seed them
+  // from the snapshot's own immutable roots so the fail-closed chain checks
+  // keep accepting them now that the v1 bridge is gone.
+  let registry;
   try {
     const saved = await store.load();
-    let seedUsers = legacyUsers;
-    if (source) {
-      // Seed from the snapshot's own immutable roots (fail-closed chain checks
-      // stay intact); the live source is used only by the migration engine.
-      seedUsers = new Map();
-      for (const [account, record] of Object.entries(saved?.accounts || {})) {
-        if (!record.legacy) continue;
-        const pem = createPublicKey({ key: Buffer.from(record.root, 'base64'), format: 'der', type: 'spki' })
-          .export({ type: 'spki', format: 'pem' });
-        seedUsers.set(account, { publicKey: pem, googleSub: record.googleSub || null });
-      }
+    const seedUsers = new Map(legacyUsers);
+    for (const [account, record] of Object.entries(saved?.accounts || {})) {
+      if (!record.legacy || seedUsers.has(account)) continue;
+      const pem = createPublicKey({ key: Buffer.from(record.root, 'base64'), format: 'der', type: 'spki' })
+        .export({ type: 'spki', format: 'pem' });
+      seedUsers.set(account, { publicKey: pem, googleSub: record.googleSub || null });
     }
     registry = await createDeviceRegistry({ users: seedUsers, snapshot: saved, persist: s => store.save(s),
       // Owner-controlled cutoff for unbound (v1) pairing proofs on roster
@@ -161,44 +150,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
         check(session && session.expiresAt > Date.now() && session.profile, 'Google session expired');
         return session.profile;
       } });
-    if (source) migration = createMigration({ registry, source });
   } catch (error) { await store.close(); throw error; }
-  // Durable two-phase ACK repair: ACK tombstones live in the snapshot; a crash
-  // between the ack transaction and the additive file export is healed here by
-  // re-exporting from persisted state (idempotent, v1 prunes only confirmed refs).
-  if (migration) {
-    exportGuard().catch(e => console.error('[alpha] guard re-export failed:', e.message));
-    exportBridgeAck().catch(e => console.error('[alpha] bridge-ack re-export failed:', e.message));
-    exportReverseReplay().catch(e => console.error('[alpha] reverse-replay re-export failed:', e.message));
-  }
-  // Guard file consumed by the v1 server (opt-in SHADE_V2_GUARD_FILE): enrolled
-  // accounts must no longer authenticate/send on v1. Atomic, additive write.
-  async function exportGuard() {
-    if (!guardFile || !migration) return;
-    const guard = migration.guard();
-    const tmp = `${guardFile}.${randomBytes(6).toString('hex')}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(guard), { mode: 0o600 });
-    await fs.rename(tmp, guardFile);
-  }
-  // Bridge-ack export: lets the v1 server prune ciphertext the v2 client has
-  // confirmed, keeping the live v1→v2 bridge flowing without queue overflow.
-  async function exportBridgeAck() {
-    if (!bridgeAckFile || !migration) return;
-    const payload = migration.bridgeAck();
-    const tmp = `${bridgeAckFile}.${randomBytes(6).toString('hex')}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(payload), { mode: 0o600 });
-    await fs.rename(tmp, bridgeAckFile);
-  }
-  // Reverse-replay export (D1 rollback): v2-origine конверты диалога для
-  // v1-очередей legacy-устройств. Аддитивный файл принадлежит v2-процессу;
-  // ingestion на стороне v1 — отдельная проводка моста (формат v1 не меняется).
-  async function exportReverseReplay() {
-    if (!reverseReplayFile || !migration) return;
-    const payload = migration.reverseReplay();
-    const tmp = `${reverseReplayFile}.${randomBytes(6).toString('hex')}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(payload), { mode: 0o600 });
-    await fs.rename(tmp, reverseReplayFile);
-  }
   const app = express(), server = tls ? https.createServer(tls, app) : http.createServer(app);
   const io = new Server(server, { maxHttpBufferSize: 512 * 1024,
     allowRequest: (req, done) => done(null, !req.headers.origin || originAllowed(req.headers.origin)) });
@@ -268,7 +220,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     if (req.method === 'POST' && !req.is('application/json')) return res.status(415).json({ error: 'json_required' });
     next();
   });
-  app.get('/api/health', (_req, res) => res.json({ service: 'shade-web-alpha', protocol: 2, isolated: true, legacyBridge: Boolean(source) }));
+  app.get('/api/health', (_req, res) => res.json({ service: 'shade-web-alpha', protocol: 2, isolated: true }));
   app.get('/api/session', (req, res) => {
     // The VAPID PUBLIC key is public information the PWA needs to create a
     // PushSubscription (applicationServerKey). The private key never leaves
@@ -516,91 +468,6 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     }
     check(genesis.createdAt <= Date.now() + 30000 && genesis.createdAt >= Date.now() - 300000, 'Stale enrollment');
     const result = await registry.install(manifest, proofs, genesis);
-    if (migration) { await migration.finalizeEnrollment(account); await exportGuard(); }
-    res.json(result);
-  }));
-  // ── RSA-2048 → RSA-4096 rotation enrollment ─────────────────────────────
-  // v1 accepted RSA-2048; v2 anchors require RSA-4096. The owner proves
-  // possession of the OLD key (attestation signed by it) and enrolls a NEW
-  // RSA-4096 identity. This is an auditable identity CHANGE: the attestation
-  // is stored on the account and served in the directory so contacts can
-  // verify the transition; the old private key never leaves the device and
-  // stays available for decrypting legacy history/bridged ciphertext.
-  const rotationChallenges = new Map();
-  const sha256hex = value => createHash('sha256').update(value).digest('hex');
-  app.post('/api/v2/session/rotation-challenge', rateLimit({ windowMs: 60000, limit: 30 }), wrap(async (req, res) => {
-    const { account } = req.body || {};
-    check(typeof account === 'string' && ACCOUNT.test(account), 'Invalid account');
-    check(source && migration, 'Legacy bridge not configured');
-    const user = source.users.get(account);
-    check(user, 'Unknown account');
-    check(validateLegacyUser(account, user).rotation === true, 'Account does not require rotation');
-    check(!registry.exportSnapshot().accounts[account]?.history?.length, 'Account already enrolled');
-    const now = Date.now();
-    for (const [key, value] of rotationChallenges) if (value.expiresAt <= now) rotationChallenges.delete(key);
-    check(rotationChallenges.size < 1000, 'Challenge capacity reached');
-    let perAccount = 0;
-    for (const value of rotationChallenges.values()) if (value.account === account) perAccount++;
-    check(perAccount < 10, 'Challenge quota reached');
-    const nonce = token();
-    rotationChallenges.set(nonce, { account, expiresAt: now + 60000 });
-    res.json({ nonce, oldRootFingerprint: sha256hex(Buffer.from(legacyRoot(user.publicKey), 'base64')) });
-  }));
-  app.post('/api/v2/legacy-rotation', rateLimit({ windowMs: 60000, limit: 15 }), wrap(async (req, res) => {
-    const { account, nonce, attestation, genesis, manifest, proofs = [] } = req.body || {};
-    check(typeof account === 'string' && ACCOUNT.test(account), 'Invalid account');
-    check(source && migration, 'Legacy bridge not configured');
-    const challenge = rotationChallenges.get(nonce);
-    rotationChallenges.delete(nonce); // single-use, consumed even on failure
-    check(challenge && challenge.account === account && challenge.expiresAt > Date.now(), 'Invalid or replayed challenge');
-    const user = source.users.get(account);
-    check(user, 'Unknown account');
-    check(validateLegacyUser(account, user).rotation === true, 'Account does not require rotation');
-    const oldRoot = legacyRoot(user.publicKey);
-    const oldFingerprint = sha256hex(Buffer.from(oldRoot, 'base64'));
-    check(attestation && attestation.account === account &&
-      attestation.oldRootFingerprint === oldFingerprint && attestation.nonce === nonce &&
-      attestation.createdAt <= Date.now() + 30000 && attestation.createdAt >= Date.now() - 300000,
-    'Invalid rotation attestation');
-    check(await verifyRotation(attestation, oldRoot), 'Invalid old-key possession proof');
-    check(genesis?.account === account && genesis.legacy === true, 'Explicit legacy rotation genesis required');
-    check(attestation.newRoot === genesis.firstDevice?.encryptionKey &&
-      attestation.newRoot === genesis.firstDevice?.signingKey, 'Rotation root mismatch');
-    // The old key binds the EXACT genesis and manifest being enrolled: an
-    // attestation cannot be replayed with a different device roster.
-    check(attestation.genesisDigest === await hash(genesisText(genesis)) &&
-      attestation.manifestDigest === await hash(manifestText(manifest)), 'Rotation digest mismatch');
-    await publicKey(attestation.newRoot, 'RSA-OAEP', 'encrypt'); // enforces RSA-4096, e=65537
-    const existing = registry.exportSnapshot().accounts[account];
-    if (existing?.history?.length) {
-      // Idempotent resume after a client crash past the server commit.
-      check(existing.root === attestation.newRoot, 'Rotation root conflict');
-      const dir = registry.directory(account);
-      check(dir.genesis && await hash(JSON.stringify(genesis)) === await hash(JSON.stringify(dir.genesis)), 'Genesis is immutable');
-      const tip = dir.history.at(-1);
-      return res.json({ revision: tip.revision, digest: await hash(manifestText(tip)), resumed: true });
-    }
-    check(genesis.createdAt <= Date.now() + 30000 && genesis.createdAt >= Date.now() - 300000, 'Stale enrollment');
-    if (!existing) {
-      await registry.updateState(next => {
-        check(!next.accounts[account], 'Account already exists');
-        next.accounts[account] = { root: attestation.newRoot, legacy: true,
-          googleSub: user.googleSub || null, genesis: null, history: [], retired: [],
-          rotation: { oldRootFingerprint: oldFingerprint, attestation: structuredClone(attestation) } };
-      });
-    } else {
-      check(existing.root === attestation.newRoot && existing.legacy === true && existing.rotation, 'Rotation state conflict');
-    }
-    const result = await registry.install(manifest, proofs, genesis);
-    await registry.updateState(next => {
-      const record = next.migration.accounts[account] ||= { attempts: 0, acked: [] };
-      record.status = 'enrolled'; record.rotation = true;
-      record.oldRootFingerprint = oldFingerprint;
-      record.rotatedFrom = { oldRootFingerprint: oldFingerprint, newRoot: attestation.newRoot };
-      record.enrolledAt ||= Date.now(); record.lastError = null;
-    });
-    await migration.finalizeEnrollment(account);
-    await exportGuard(); await exportBridgeAck();
     res.json(result);
   }));
   function bindSession(req, auth) {
@@ -703,17 +570,6 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
       if (batch) check(Array.isArray(body) && body.length >= 2 && body.length <= 8 && body[0], 'Invalid send batch');
       const messages = batch ? body : [body];
       const first = messages[0];
-      // Когортная маршрутизация (D1): состояние диалога проверяется ДО приёма.
-      // Никакой тихой отправки в несовместимое окружение: pending/transferring →
-      // HOLD 'migration_pending' (клиент показывает «Диалог переносится…» и
-      // держит ciphertext в outbox); v1_active после rollback → честный отказ.
-      const routing = migration ? migration.dialogRoutingFor(first?.from, first?.to) : null;
-      if (routing && (routing.state === 'migration_pending' || routing.state === 'transferring')) {
-        return res.status(409).json({ error: 'migration_pending' });
-      }
-      if (routing && routing.state === 'v1_active' && routing.rolledBackAt) {
-        return res.status(409).json({ error: 'migration_rolled_back' });
-      }
       try {
         result = batch ? await registry.sendBatch(messages, auth) : await registry.send(first, auth);
       } catch (e) {
@@ -727,13 +583,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
             !registry.exportSnapshot().accounts[first.to]?.history?.length) {
           return res.status(409).json({ error: 'peer_upgrade_required' });
         }
-        if (DIALOG_ERROR_CODES.has(e?.message)) return res.status(409).json({ error: e.message });
         throw e;
-      }
-      // v2-origine пакет фиксируется в journal диалога для reverse-replay.
-      // Вызов идемпотентен и на duplicate-ретрае: потерянный ответ лечит journal.
-      if (migration && routing?.state === 'v2_active') {
-        for (const message of messages) await migration.journalV2Send(message);
       }
       relations.add(pairKey(first.from, first.to));
       const devices = new Map();
@@ -768,8 +618,6 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
     else if (op === 'ack') {
       const { acknowledged, senders = [] } = await registry.acknowledge(body, auth, true);
       result = { acknowledged };
-      // Ack отмечается и в per-dialog journal (D1, аддитивно).
-      if (migration) await migration.ackDialogRefs(auth.account, body);
       for (const from of senders) {
         for (const id of registry.deviceIds(from)) io.to(room(from, id)).emit('receipts');
       }
@@ -798,53 +646,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
       for (const target of rooms) io.to(target).emit('retracted');
     } else if (op === 'retractions') result = await registry.retractions(body, auth);
     else if (op === 'recovery.backup') result = await registry.saveRecoveryBackup(body, auth);
-    else if (op === 'legacy.inbox' || op === 'legacy.ack') {
-      // One-way v1 ciphertext bridge for migrated accounts. Payloads stay E2EE
-      // ({k,d} encrypted to the legacy RSA). ONLY the primary device holds the
-      // legacy private key: a secondary device could drain/ACK the shared
-      // account-scoped inbox without being able to decrypt, starving primary.
-      check(migration, 'Legacy bridge not configured');
-      check(auth.id === 'primary', 'Legacy bridge is primary-only');
-      await registry.authorize(auth, await operationDigest(op, body));
-      result = op === 'legacy.inbox'
-        ? await migration.syncInbox(auth.account)
-        : await migration.ackInbox(auth.account, body);
-      if (op === 'legacy.ack') await exportBridgeAck();
-    } else if (op === 'dialog.migration.start' || op === 'dialog.migration.ready' ||
-      op === 'dialog.migration.status' || op === 'dialog.migration.abort' ||
-      op === 'dialog.migration.rollback' || op === 'dialog.migration.outbox-empty') {
-      // Когортная миграция целым диалогом (D1): device-proof участника пары;
-      // операция действует только на диалог auth.account с peer (не на чужой).
-      check(migration, 'Legacy bridge not configured');
-      const peer = body?.peer;
-      check(typeof peer === 'string' && ACCOUNT.test(peer) && peer !== auth.account, 'Invalid dialog peer');
-      await registry.authorize(auth, await operationDigest(op, body));
-      try {
-        if (op === 'dialog.migration.start') result = await migration.startDialog({ account: auth.account, peer });
-        else if (op === 'dialog.migration.ready') result = await migration.readyDialog({ account: auth.account, peer, devices: body?.devices });
-        else if (op === 'dialog.migration.status') result = await migration.statusDialog({ account: auth.account, peer });
-        else if (op === 'dialog.migration.abort') result = await migration.abortDialog({ account: auth.account, peer });
-        else if (op === 'dialog.migration.outbox-empty') result = await migration.outboxEmptyDialog({ account: auth.account, peer, device: auth.id });
-        else {
-          result = await migration.rollbackDialog({ account: auth.account, peer });
-          await exportReverseReplay();
-        }
-      } catch (e) {
-        // Честные статические коды отказов вместо общего operation_rejected.
-        if (DIALOG_ERROR_CODES.has(e?.message)) return res.status(409).json({ error: e.message });
-        throw e;
-      }
-      // Guard несёт per-dialog routing-флаг через мост (аддитивная секция).
-      await exportGuard();
-      // Wake-подсказка обоим участникам; авторитет — подписанный status-fetch.
-      for (const account of [auth.account, peer]) {
-        for (const id of registry.deviceIds(account)) {
-          io.to(room(account, id)).emit('dialogRouting', {
-            peer: account === auth.account ? peer : auth.account,
-            state: result.state, revision: result.revision });
-        }
-      }
-    } else if (op === 'push.android.subscribe' || op === 'push.android.unsubscribe') {
+    else if (op === 'push.android.subscribe' || op === 'push.android.unsubscribe') {
       await registry.authorize(auth, await operationDigest(op, body));
       if (op === 'push.android.subscribe') {
         check(androidPushSender, 'Push is not configured');
@@ -868,12 +670,6 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
       }
       if (op === 'install') {
         result = await registry.install(body.manifest, body.proofs || [], body.genesis || null);
-        // First enrollment can also arrive through the generic install op.
-        if (migration && body.genesis?.legacy === true &&
-          registry.directory(auth.account).history.length === 1) {
-          await migration.finalizeEnrollment(auth.account);
-          await exportGuard();
-        }
       }
     }
     res.json(result);
@@ -1018,7 +814,7 @@ export async function createAlphaServer({ dataDir, storageSecret, publicOrigin,
       message === 'Stale registration' ? 'stale_registration' :
       /Stale directory update/.test(message) ? 'stale_directory' : 'operation_rejected' });
   });
-  return { app, server, io, registry, migration,
+  return { app, server, io, registry,
     adminOverview({ query, page, onlineOnly }) {
       const { accounts, queued } = registry.adminSummary();
       const matching = accounts.filter(({ account }) =>
@@ -1070,18 +866,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     storageSecret: process.env.ALPHA_STORAGE_SECRET, publicOrigin: process.env.ALPHA_PUBLIC_ORIGIN,
     publicHandleAssignments: JSON.parse(process.env.ALPHA_PUBLIC_HANDLES || '{}'),
     clientId: process.env.ALPHA_GOOGLE_CLIENT_ID, clientSecret: process.env.ALPHA_GOOGLE_CLIENT_SECRET,
-    // Optional read-only v1 bridge (staging copy; production only with owner
-    // approval). ALPHA_V1_SECRET_ENV names an env var holding the v1 secret;
-    // by default the source's own session_secret file is used.
-    legacySource: process.env.ALPHA_V1_DATA_DIR ? { dataDir: process.env.ALPHA_V1_DATA_DIR,
-      secret: process.env.ALPHA_V1_SECRET_ENV ? process.env[process.env.ALPHA_V1_SECRET_ENV] : undefined } : null,
-    guardFile: process.env.ALPHA_V2_GUARD_FILE || null,
     allowedOrigins: process.env.ALPHA_ALLOWED_ORIGINS
       ? process.env.ALPHA_ALLOWED_ORIGINS.split(',').map(o => o.trim()).filter(Boolean) : [],
     oauthAllowlist: process.env.ALPHA_OAUTH_ALLOWLIST
       ? process.env.ALPHA_OAUTH_ALLOWLIST.split(',').map(v => v.trim()).filter(Boolean) : [],
-    bridgeAckFile: process.env.ALPHA_V2_BRIDGE_ACK_FILE || null,
-    reverseReplayFile: process.env.ALPHA_V2_REVERSE_REPLAY_FILE || null,
     // Durable rolling checkpoints for lossless rollback (opt-in).
     checkpointDir: process.env.ALPHA_CHECKPOINT_DIR || null,
     checkpointKeep: Number(process.env.ALPHA_CHECKPOINT_KEEP || 20),

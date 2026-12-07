@@ -280,18 +280,6 @@ class _ScriptedTransport extends AlphaTransport {
           required String privateKey}) async =>
       [];
   @override
-  Future<List<dynamic>> legacyInbox(
-          {required String account,
-          required String id,
-          required String privateKey}) async =>
-      [];
-  @override
-  Future<Map<String, dynamic>> legacyAck(List<String> ids,
-          {required String account,
-          required String id,
-          required String privateKey}) async =>
-      {};
-  @override
   Future<Map<String, dynamic>> directory(String targetAccount,
           {required String account,
           required String id,

@@ -28,15 +28,6 @@ import 'pairing_common.dart';
 /// Шаги мастера перехода.
 enum EnrollmentStep { challenge, enrollment, history, done }
 
-/// Аккаунт подготовлен как rotation_required (v1 RSA-2048): legacy-сессия
-/// невозможна до смены ключа. Экран сообщает об этом честно, без тихой ротации.
-class RotationRequiredException implements Exception {
-  final String message;
-  RotationRequiredException(this.message);
-  @override
-  String toString() => message;
-}
-
 /// Шаги enrollment, отделённые от реализации для widget-тестов.
 abstract class EnrollmentBackend {
   String get account;
@@ -102,19 +93,7 @@ class RepositoryEnrollmentBackend implements EnrollmentBackend {
     } catch (error) {
       sessionError = error;
     }
-    if (sessionError != null) {
-      // Отличаем rotation_required от сетевого сбоя: rotation-challenge
-      // отвечает только у подготовленных rotation-аккаунтов.
-      try {
-        await transport.rotationChallenge(account);
-      } catch (_) {
-        throw sessionError;
-      }
-      throw RotationRequiredException(
-          'Этот аккаунт использует ключ RSA-2048 и требует смены ключа '
-          '(rotation) перед переходом на v2. Выполните rotation на экране '
-          'Alpha v2, затем повторите регистрацию здесь.');
-    }
+    if (sessionError != null) throw sessionError;
   }
 
   @override
@@ -150,7 +129,6 @@ class RepositoryEnrollmentBackend implements EnrollmentBackend {
 /// Текст ошибки для пользователя: причины протокола уже русские; служебные
 /// коды транспорта переводятся без выдуманных деталей.
 String enrollmentErrorText(Object error) {
-  if (error is RotationRequiredException) return error.message;
   if (error is ProtocolException) return error.reason;
   if (error is StateError) return error.message;
   if (error is AlphaTransportException) {
@@ -325,10 +303,12 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
             elevation: 0,
             scrolledUnderElevation: 0,
             title: const Text('Переход на Shade v2',
-                style: TextStyle(color: ShadeColors.textPrimary, fontSize: 17))),
+                style:
+                    TextStyle(color: ShadeColors.textPrimary, fontSize: 17))),
         body: _booting
             ? const Center(
-                child: CircularProgressIndicator(color: ShadeColors.textSecondary))
+                child:
+                    CircularProgressIndicator(color: ShadeColors.textSecondary))
             : SafeArea(
                 child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -364,8 +344,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
       Key('enrollment-step-done')
     ];
     final current = _step.index;
-    return Row(
-        children: [
+    return Row(children: [
       for (var i = 0; i < labels.length; i++) ...[
         if (i > 0)
           Expanded(
@@ -383,9 +362,8 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
 
   Widget _stepChip(Key key, IconData icon, String label,
       {required bool done, required bool active}) {
-    final color = done || active
-        ? ShadeColors.textPrimary
-        : ShadeColors.textMuted;
+    final color =
+        done || active ? ShadeColors.textPrimary : ShadeColors.textMuted;
     return Semantics(
         label: 'Шаг: $label${done ? ', выполнен' : active ? ', текущий' : ''}',
         container: true,
@@ -468,8 +446,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                               : Icons.visibility_off_rounded,
                           size: 18,
                           color: ShadeColors.textSecondary),
-                      onPressed: () =>
-                          setState(() => _obscure = !_obscure)))),
+                      onPressed: () => setState(() => _obscure = !_obscure)))),
       const SizedBox(height: 8),
       const Text(
           'Фраза шифрует независимый ключ восстановления. Она не покидает '
@@ -502,11 +479,9 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                   fontSize: 13,
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
-          _bullet(
-              'Личность и аккаунт — тем же RSA-ключом: контакты и ключи не '
+          _bullet('Личность и аккаунт — тем же RSA-ключом: контакты и ключи не '
               'меняются.'),
-          _bullet(
-              'Локальная история сообщений — в новое хранилище на этом '
+          _bullet('Локальная история сообщений — в новое хранилище на этом '
               'устройстве (следующий шаг, по желанию).'),
           const SizedBox(height: 10),
           const Text('Что не переносится сразу',
@@ -515,8 +490,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                   fontSize: 13,
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
-          _bullet(
-              'Недоставленные сообщения останутся в очередях v1, пока мост '
+          _bullet('Недоставленные сообщения останутся в очередях v1, пока мост '
               'их не доставит.'),
         ]));
   }
@@ -586,20 +560,18 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
               ? 'Устройство уже зарегистрировано на v2 с тем же ключом.'
               : 'Устройство зарегистрировано на v2 с тем же RSA-ключом.'),
       if (_skippedImport)
-        _note(
-            'Импорт истории пропущен. Его можно выполнить позже, открыв этот '
+        _note('Импорт истории пропущен. Его можно выполнить позже, открыв этот '
             'экран снова: повторный импорт не создаёт дублей.')
       else if (result != null) ...[
         _note('Перенесено сообщений: ${result.imported}.'),
         if (result.duplicates > 0)
-          _note('Повторно встречено и пропущено (дедуп): ${result.duplicates}.'),
-        if (result.pendingLeft > 0)
           _note(
-              'Недоставленных осталось в очередях v1: ${result.pendingLeft}. '
+              'Повторно встречено и пропущено (дедуп): ${result.duplicates}.'),
+        if (result.pendingLeft > 0)
+          _note('Недоставленных осталось в очередях v1: ${result.pendingLeft}. '
               'Мост доставит их отдельно.'),
         if (result.failed > 0)
-          _warning(
-              'Не удалось расшифровать записей: ${result.failed}. Они '
+          _warning('Не удалось расшифровать записей: ${result.failed}. Они '
               'остались в хранилище v1 без изменений.'),
       ] else if (_historyDone)
         _note('История уже перенесена ранее.'),

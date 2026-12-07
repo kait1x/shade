@@ -506,18 +506,6 @@ void main() {
     expect(find.text('Зарегистрировать устройство'), findsOneWidget);
   });
 
-  testWidgets('rotation_required: честное сообщение без тихой ротации',
-      (tester) async {
-    final backend = _FakeEnrollmentBackend()
-      ..sessionError = RotationRequiredException(
-          'Этот аккаунт использует ключ RSA-2048 и требует смены ключа.');
-    await pumpScreen(tester, backend);
-    await tapKey(tester, const Key('enrollment-connect'));
-    expect(find.textContaining('RSA-2048'), findsOneWidget);
-    expect(find.text('Подключиться'), findsOneWidget);
-    expect(backend.enrollCalls, 0);
-  });
-
   testWidgets('уже enrolled: идемпотентный вход сразу на шаг истории',
       (tester) async {
     final backend = _FakeEnrollmentBackend(enrolled: true, hasSession: true);

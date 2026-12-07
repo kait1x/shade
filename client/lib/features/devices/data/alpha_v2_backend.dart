@@ -37,8 +37,6 @@ abstract class AlphaV2Backend {
   Future<void> connectWithLegacyKey(String origin);
   Future<Map<String, dynamic>> enroll(String recoveryPassphrase);
 
-  /// Аккаунт требует RSA-rotation (v1 RSA-2048 → v2 RSA-4096) до enrollment.
-  bool get rotationPending;
   Future<List<Map<String, dynamic>>> contacts();
   Future<void> confirmContact(String account, String genesisDigest);
   Future<List<Map<String, dynamic>>> messages(String peer);
@@ -75,7 +73,6 @@ class RealAlphaV2Backend implements AlphaV2Backend {
   String? _loginNonce;
   String? _root;
   String? _privateKey;
-  bool _rotationPending = false;
   String? _registrationOrigin;
   @override
   bool get registrationPending => _registrationOrigin != null;
@@ -92,9 +89,6 @@ class RealAlphaV2Backend implements AlphaV2Backend {
   }
 
   RealAlphaV2Backend({required this.crypto, required this.database});
-
-  @override
-  bool get rotationPending => _rotationPending;
 
   @override
   void Function(String account, int until)? onTyping;
@@ -335,23 +329,14 @@ class RealAlphaV2Backend implements AlphaV2Backend {
     }
     final account = (profile['nickname'] as String).toLowerCase().trim();
     final transport = AlphaTransport(origin, crypto);
-    var rotationPending = false;
     try {
-      try {
-        final nonce = await transport.legacyChallenge(account);
-        final operation = operationDigest('legacy-session', null);
-        final proof = await crypto.signData(
-            requestText(account, 'primary', nonce, operation), privateKey);
-        final session = await transport.legacySession(account, nonce, proof);
-        if (session['account'] != account) {
-          throw StateError('Сервер вернул другой аккаунт; вход отклонён.');
-        }
-      } catch (_) {
-        // v1 RSA-2048: аккаунт подготовлен как rotation_required — legacy-
-        // сессия невозможна до смены ключа. Проверяем rotation-статус и
-        // продолжаем БЕЗ сессии (enrollment выполнит rotation и откроет её).
-        await transport.rotationChallenge(account);
-        rotationPending = true;
+      final nonce = await transport.legacyChallenge(account);
+      final operation = operationDigest('legacy-session', null);
+      final proof = await crypto.signData(
+          requestText(account, 'primary', nonce, operation), privateKey);
+      final session = await transport.legacySession(account, nonce, proof);
+      if (session['account'] != account) {
+        throw StateError('Сервер вернул другой аккаунт; вход отклонён.');
       }
     } catch (_) {
       transport.dispose();
@@ -360,7 +345,6 @@ class RealAlphaV2Backend implements AlphaV2Backend {
     _account = account;
     _root = await publicSpki(publicKey);
     _privateKey = privateKey;
-    _rotationPending = rotationPending;
     _transport = transport;
     _attachSignals();
     _repo = V2ChatRepository(
@@ -374,37 +358,14 @@ class RealAlphaV2Backend implements AlphaV2Backend {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('alpha_v2_origin', origin);
     await prefs.setString('alpha_v2_account', account);
-    if (!rotationPending) {
-      await _secure.write(
-          key: 'alpha_v2_cookie', value: transport.sessionCookie);
-    }
+    await _secure.write(key: 'alpha_v2_cookie', value: transport.sessionCookie);
   }
 
   @override
   Future<Map<String, dynamic>> enroll(String recoveryPassphrase) async {
     final repo = _requireRepo;
-    Map<String, dynamic> result;
-    if (_rotationPending) {
-      result =
-          await repo.enrollWithRotation(recoveryPassphrase: recoveryPassphrase);
-      // После успешной rotation открываем сессию НОВЫМ ключом.
-      final transport = _transport!;
-      final nonce = await transport.legacyChallenge(_account!);
-      final operation = operationDigest('legacy-session', null);
-      final proof = await crypto.signData(
-          requestText(_account!, 'primary', nonce, operation), repo.privateKey);
-      final session = await transport.legacySession(_account!, nonce, proof);
-      if (session['account'] != _account) {
-        throw StateError('Сервер вернул другой аккаунт; вход отклонён.');
-      }
-      _privateKey = repo.privateKey;
-      _root = repo.root;
-      _rotationPending = false;
-      await _secure.write(
-          key: 'alpha_v2_cookie', value: transport.sessionCookie);
-    } else {
-      result = await repo.enrollLegacy(recoveryPassphrase: recoveryPassphrase);
-    }
+    final result =
+        await repo.enrollLegacy(recoveryPassphrase: recoveryPassphrase);
     final transport = _transport!;
     repo.attachWake();
     transport.startPolling();
@@ -440,9 +401,7 @@ class RealAlphaV2Backend implements AlphaV2Backend {
 
   @override
   Future<int> sync() async {
-    final fresh = await _requireRepo.syncInbox();
-    final legacy = await _requireRepo.syncLegacyInbox();
-    return fresh + legacy;
+    return _requireRepo.syncInbox();
   }
 
   @override

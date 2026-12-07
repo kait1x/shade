@@ -356,9 +356,6 @@ class _V2SyncService with WidgetsBindingObserver implements V2SyncService {
     });
     if (inboxFirst) await step(() => _repository.flushOutbox());
     await step(() async {
-      await _repository.syncLegacyInbox();
-    });
-    await step(() async {
       _retractionCursor =
           await _repository.syncRetractions(since: _retractionCursor);
     });

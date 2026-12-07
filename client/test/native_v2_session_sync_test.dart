@@ -200,15 +200,9 @@ void main() {
     expect((await storeB.messagesByPeer(_peerAccount)).length, 2);
     expect(await storeB.outboxAll(), isEmpty);
 
-    // 7) Весь auth вторичного стека — его device id, никогда 'primary';
-    //    legacy-мост вторичным не вызывается (primary-only контракт сервера).
+    // 7) Весь auth вторичного стека — его device id, никогда 'primary'.
     expect(transportB.authIds, isNotEmpty);
     expect(transportB.authIds.every((id) => id == deviceId), true);
-    expect(
-        reg.authLog
-            .where((e) => e.$1 == 'legacy.inbox' || e.$1 == 'legacy.ack')
-            .every((e) => e.$3 == 'primary'),
-        true);
     expect(syncB.lastError, isNull);
 
     // 8) «Перезапуск»: новый provider/store instance на той же БД. v1-профиля
@@ -388,7 +382,7 @@ void main() {
     final sync = notifier.sync!;
 
     // Self-chat восстановленного устройства: запечатка/отправка/ACK своей
-    // сессией, legacy-мост не вызывается (устройство не primary).
+    // сессией.
     final id = await sync.send(_account, 'заметка после recovery');
     await sync.syncNow();
     var conv = await sync.conversation(_account);
@@ -397,8 +391,6 @@ void main() {
     expect(reg.lastSent!['deviceId'], deviceId);
     expect(reg.lastSent!['id'], id);
     expect(sync.lastError, isNull);
-    expect(
-        reg.authLog.where((e) => e.$1 == 'legacy.inbox'), isEmpty);
 
     // Peer-send восстановленного устройства: контакт сверяется и сообщение
     // доставляется peer-у; весь auth — восстановленным device id.
@@ -511,7 +503,7 @@ void main() {
 
   test(
       'регрессия primary: self-chat/offline-очередь без дублей, queued→blocked→sent, '
-      'legacy-мост и lease primary, restore с v1-профилем', () async {
+      'lease primary, restore с v1-профилем', () async {
     final f = await shared();
     final reg = _Registry(f.crypto)
       ..seed(f.own)
@@ -632,16 +624,7 @@ void main() {
     expect(retractedPreview.lastStatus, 'retracted');
     expect(retractedPreview.lastText, 'Сообщение отозвано');
 
-    // 5) Legacy-мост primary работает (auth 'primary'), lease продлевается
-    //    primary-якорем; sessionId остаётся 'primary'.
-    expect(
-        reg.authLog
-            .where((e) => e.$1 == 'legacy.inbox' && e.$2 == _account)
-            .every((e) => e.$3 == 'primary'),
-        true);
-    expect(
-        reg.authLog.where((e) => e.$1 == 'legacy.inbox' && e.$2 == _account),
-        isNotEmpty);
+    // 5) Lease продлевается primary-якорем; sessionId остаётся 'primary'.
     await repo.renewLease(force: true);
     expect(reg.historyOf(_account).last['signer'], 'primary');
     expect((await store.loadAccount(_account))!['sessionId'], 'primary');
@@ -852,7 +835,6 @@ List<dynamic> _copyList(List value) =>
 /// In-memory реестр: каталоги, очереди устройств, delivery-проекция, receipts.
 /// Auth проверяется криптографически (proof ключом устройства из ростера),
 /// send — verifyMessage, install — verifyHistory + possession proofs,
-/// legacy-мост разрешён только primary (контракт server/alpha.mjs).
 class _Registry {
   final staged = <String, List<dynamic>>{};
   final CryptoService crypto;
@@ -869,7 +851,6 @@ class _Registry {
   String? recoveryAccount;
   int installs = 0;
   int sendAttempts = 0;
-  int legacyInboxCalls = 0;
   String? failNextSend;
   bool networkDown = false;
   Map<String, dynamic>? lastSent;
@@ -1186,18 +1167,6 @@ class _SessionTransport extends AlphaTransport {
               if ((t['deletedAt'] as int) > since) _copyMap(t)
           ]
         };
-      case 'legacy.inbox':
-        // Контракт сервера: мост v1 разрешён ТОЛЬКО primary-устройству.
-        if (id != 'primary') {
-          throw AlphaTransportException(400, 'operation_rejected');
-        }
-        reg.legacyInboxCalls++;
-        return [];
-      case 'legacy.ack':
-        if (id != 'primary') {
-          throw AlphaTransportException(400, 'operation_rejected');
-        }
-        return {};
       default:
         throw UnimplementedError('op $op');
     }

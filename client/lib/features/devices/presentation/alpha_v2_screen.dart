@@ -803,24 +803,6 @@ class _AlphaV2ScreenState extends ConsumerState<AlphaV2Screen> {
           'Аккаунт @${_backend.account ?? ''} переводится в device-v2 явной подписью исходного RSA-ключа. Ключи, SQLCipher и v1-история не переписываются.',
           style: const TextStyle(
               color: ShadeColors.textSecondary, fontSize: 13, height: 1.5)),
-      if (_backend.rotationPending) ...[
-        const SizedBox(height: 12),
-        Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: ShadeColors.surfaceCard,
-                border: Border.all(color: ShadeColors.greyBorder),
-                borderRadius: BorderRadius.circular(12)),
-            child: const Text(
-                'Требуется смена ключа: v1-ключ RSA-2048 не соответствует требованиям v2 (RSA-4096). '
-                'Будет создан НОВЫЙ ключ RSA-4096; старый ключ останется на устройстве для расшифровки истории и сообщений от v1-собеседников. '
-                'Это подтверждённая смена криптографической идентичности: собеседники смогут проверить аттестацию, подписанную старым ключом. '
-                'Аккаунт, контакты и локальная история сохраняются.',
-                style: TextStyle(
-                    color: ShadeColors.textSecondary,
-                    fontSize: 12.5,
-                    height: 1.5))),
-      ],
       const SizedBox(height: 16),
       const Text(
           'Придумайте отдельную recovery-фразу (24+ символа) и сохраните её вне устройства. Без неё восстановление членства после потери устройства невозможно.',
@@ -829,11 +811,7 @@ class _AlphaV2ScreenState extends ConsumerState<AlphaV2Screen> {
       const SizedBox(height: 16),
       _field(_passphrase, 'Recovery-фраза', obscure: true),
       const SizedBox(height: 16),
-      _primaryButton(
-          _backend.rotationPending
-              ? 'Сменить ключ и зарегистрировать'
-              : 'Зарегистрировать устройство',
-          _enroll),
+      _primaryButton('Зарегистрировать устройство', _enroll),
       const SizedBox(height: 12),
       TextButton(
         onPressed: _busy

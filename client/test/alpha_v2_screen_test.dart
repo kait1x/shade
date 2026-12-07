@@ -34,7 +34,6 @@ class FakeBackend implements AlphaV2Backend {
   }
 
   bool isEnrolled = false;
-  bool rotation = false;
   String? connectError;
   String? enrollError;
   List<Map<String, dynamic>> contactList = [];
@@ -84,12 +83,8 @@ class FakeBackend implements AlphaV2Backend {
         'account': 'native_android',
         'publicKey': 'synthetic'
       },
-      if (rotation) 'rotated': true
     };
   }
-
-  @override
-  bool get rotationPending => rotation;
 
   @override
   Future<List<Map<String, dynamic>>> contacts() async => contactList;

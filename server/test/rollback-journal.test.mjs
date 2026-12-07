@@ -16,7 +16,7 @@ import { createVault, unlockVault, descriptor, encryptLegacy } from '../../clien
 import { fingerprint, manifestText, messageText, sign, hash, requestText, pairingText, genesisText } from '../../client/web/protocol/device-v2.mjs';
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CLI = path.join(serverRoot, 'tools', 'migrate-v1-to-v2.mjs');
+const CLI = path.join(serverRoot, 'tools', 'v2-backup.mjs');
 const SECRET = 'synthetic rollback journal test secret 32+';
 const phrase = 'test-only high entropy vault passphrase 2026';
 const copy = structuredClone;
