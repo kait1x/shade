@@ -1,7 +1,7 @@
+// Default entry point: native v2 on Android, iOS and desktop; the PWA on web.
 // Keep native-only storage and networking out of the browser dependency graph.
-import 'main_default_native.dart' if (dart.library.js_interop) 'main_web.dart'
+import 'main_native_v2.dart' if (dart.library.js_interop) 'main_alpha.dart'
     as platform;
-export 'main_native.dart' if (dart.library.js_interop) 'main_web.dart';
 export 'core/theme/shade_theme.dart';
 
 void main() => platform.main();

@@ -160,33 +160,19 @@ shade/
 │   ├── android/ ios/ windows/       # платформенные проекты Flutter
 │   └── test/                        # unit/UI/крипто-тесты
 ├── server/
-│   ├── server.js                    # relay v1 для локальных регрессионных тестов
 │   ├── alpha.mjs                    # сервер открытой беты v2
-│   ├── direct-messaging.js          # маршрутизация личных сообщений
 │   ├── auth-proof.js / avatars.js / stickers.js
 │   └── test/                        # node --test
 ├── deploy/                          # киты развёртывания (staging/prod)
 ├── docs/                            # документация, в т.ч. hackathon/
-├── docker-compose.yml
 └── README.md
 ```
 
 ## 🚀 Запуск
 
-Нужны: **Git, Node.js ≥ 22, Flutter 3.38+** (для Android — Android SDK), Python 3 (для сборки web), Docker — опционально.
+Нужны: **Git, Node.js ≥ 22, Flutter 3.38+** (для Android — Android SDK), Python 3 (для сборки web).
 
-### 1. Сервер v1 для локальной проверки совместимости
-
-```bash
-cd server
-npm ci
-# задайте свои DASHBOARD_PASS и SESSION_SECRET (см. .env.example в корне)
-npm start
-```
-
-Или через Docker из корня: `docker compose up -d --build` (порты 3000/3443, TLS-сертификаты для тестовой среды генерируются скриптом `gen-certs`).
-
-### 2. Сервер v2 для Android и PWA
+### 1. Сервер v2 для Android и PWA
 
 ```bash
 cd server

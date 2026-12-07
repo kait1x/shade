@@ -14,7 +14,6 @@ echo "== npm ci =="
 
 echo "== syntax checks =="
 node --check "$REL/server/alpha.mjs"
-node --check "$REL/server/server.js"
 node --check "$REL/server/tools/migrate-v1-to-v2.mjs"
 
 echo "== manifest integrity (commit-bound) =="
