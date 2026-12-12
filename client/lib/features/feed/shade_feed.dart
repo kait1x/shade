@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 
@@ -56,12 +58,105 @@ class ShadeFeed extends StatefulWidget {
   State<ShadeFeed> createState() => _ShadeFeedState();
 }
 
+// Only compressed bytes live here. Flutter owns the decoded image cache.
+class _FeedPhotos {
+  static final _accounts = <String, _FeedPhotos>{};
+  static _FeedPhotos acquire(String account) {
+    final cache = _accounts.putIfAbsent(account, _FeedPhotos.new);
+    cache._users++;
+    return cache;
+  }
+
+  int _users = 0;
+  int _bytes = 0;
+  final _images = <String, Uint8List>{};
+  final _pending = <String, Future<Uint8List>>{};
+  final _queue = Queue<void Function()>();
+  int _active = 0;
+
+  void release(String account) {
+    if (--_users == 0) {
+      _accounts.remove(account);
+      _images.clear();
+      _bytes = 0;
+    }
+  }
+
+  Future<Uint8List> load(String key, String id, FeedRequest request) {
+    final hit = _images.remove(key);
+    if (hit != null) {
+      _images[key] = hit;
+      return SynchronousFuture(hit);
+    }
+    return _pending.putIfAbsent(key, () {
+      final result = Completer<Uint8List>();
+      _queue.add(() async {
+        _active++;
+        try {
+          if (_users == 0) throw StateError('Feed closed');
+          final data = await request('feed.photo', {'id': id}) as Map;
+          final encoded = data['photo'] as String;
+          final bytes = !kIsWeb && encoded.length > 32768
+              ? await compute(base64Decode, encoded)
+              : base64Decode(encoded);
+          if (_users > 0) {
+            _images[key] = bytes;
+            _bytes += bytes.length;
+            while (_bytes > 50 * 1024 * 1024 || _images.length > 256) {
+              _bytes -= _images.remove(_images.keys.first)!.length;
+            }
+          }
+          result.complete(bytes);
+        } catch (e, stack) {
+          result.completeError(e, stack);
+        } finally {
+          _pending.remove(key);
+          _active--;
+          scheduleMicrotask(_pump);
+        }
+      });
+      scheduleMicrotask(_pump);
+      return result.future;
+    });
+  }
+
+  void _pump() {
+    if (_active < 3 && _queue.isNotEmpty) _queue.removeFirst()();
+  }
+}
+
+String _photoKey(Map<String, dynamic> post) =>
+    "${post['author']}:${post['id']}:${post['createdAt']}";
+
 class _ShadeFeedState extends State<ShadeFeed>
     with SingleTickerProviderStateMixin {
+  late _FeedPhotos _photos;
+  bool _pageFailed = false;
+  final _scroll = ScrollController();
+
+  void _prefetch() {
+    if (!_scroll.hasClients ||
+        _next == null ||
+        _pageFailed ||
+        _failed ||
+        _more ||
+        _loading ||
+        widget.showCollection) {
+      return;
+    }
+    final position = _scroll.position;
+    if (position.pixels > 0 &&
+        position.extentAfter < position.viewportDimension * 2) {
+      _load(more: true);
+    }
+  }
+
   late final _profileFade = AnimationController(vsync: this, value: 1);
 
   @override
   void dispose() {
+    _scroll.dispose();
+    _photos.release(widget.viewer);
     _profileFade.dispose();
     super.dispose();
   }
@@ -83,6 +178,8 @@ class _ShadeFeedState extends State<ShadeFeed>
   @override
   void initState() {
     super.initState();
+    _photos = _FeedPhotos.acquire(widget.viewer);
+    _scroll.addListener(_prefetch);
     _load();
   }
 
@@ -99,7 +196,13 @@ class _ShadeFeedState extends State<ShadeFeed>
             duration: duration, curve: Curves.easeOutCubic);
       }
     }
-    if (oldWidget.media != widget.media) {
+    if (oldWidget.viewer != widget.viewer) {
+      _photos.release(oldWidget.viewer);
+      _photos = _FeedPhotos.acquire(widget.viewer);
+    }
+    if (oldWidget.media != widget.media ||
+        oldWidget.viewer != widget.viewer ||
+        oldWidget.author != widget.author) {
       _posts.clear();
       _next = null;
       _load();
@@ -113,6 +216,7 @@ class _ShadeFeedState extends State<ShadeFeed>
     setState(() {
       _loading = !more;
       _more = more;
+      _pageFailed = false;
       _failed = false;
     });
     try {
@@ -136,7 +240,12 @@ class _ShadeFeedState extends State<ShadeFeed>
         _aliases = (result['aliases'] as List?)?.cast<String>() ?? const [];
       });
     } catch (_) {
-      if (mounted && version == _loadVersion) setState(() => _failed = true);
+      if (mounted && version == _loadVersion) {
+        setState(() {
+          _pageFailed = more;
+          _failed = !more;
+        });
+      }
     } finally {
       if (mounted && version == _loadVersion) {
         setState(() {
@@ -187,28 +296,26 @@ class _ShadeFeedState extends State<ShadeFeed>
       );
       if (!mounted || confirmed != true) return;
     }
-    if (_loading || _more || _busy.contains(id)) return;
-    setState(() => _busy.add(id));
+    if (_loading || _busy.contains(id)) return;
+    _busy.add(id);
     try {
       final result = await widget.request(delete ? 'feed.delete' : 'feed.like',
           {'id': id, if (!delete) 'liked': post['liked'] != true});
       if (!mounted) return;
-      setState(() {
-        final index = _posts.indexWhere((item) => item['id'] == id);
-        if (index < 0) return;
-        if (delete) {
-          _posts.removeAt(index);
-          widget.onPostsChanged?.call();
-        } else {
-          _posts[index] = Map<String, dynamic>.from(result as Map);
-        }
-      });
+      final index = _posts.indexWhere((item) => item['id'] == id);
+      if (index < 0) return;
+      if (delete) {
+        setState(() => _posts.removeAt(index));
+        widget.onPostsChanged?.call();
+      } else {
+        _posts[index].addAll(Map<String, dynamic>.from(result as Map));
+      }
     } catch (_) {
       _error(delete
           ? 'Не удалось удалить публикацию'
           : 'Не удалось изменить лайк');
     } finally {
-      if (mounted) setState(() => _busy.remove(id));
+      _busy.remove(id);
     }
   }
 
@@ -306,7 +413,9 @@ class _ShadeFeedState extends State<ShadeFeed>
                 padding: const EdgeInsets.all(2),
                 child: index + column < _posts.length
                     ? _MediaTile(
-                        key: ValueKey(_posts[index + column]['id']),
+                        photos: _photos,
+                        key: ValueKey(
+                            (widget.viewer, _photoKey(_posts[index + column]))),
                         post: _posts[index + column],
                         request: widget.request)
                     : const SizedBox.shrink(),
@@ -315,24 +424,26 @@ class _ShadeFeedState extends State<ShadeFeed>
       else
         for (final post in _posts)
           _PostCard(
-            key: ValueKey(post['id']),
+            photos: _photos,
+            key: ValueKey((widget.viewer, _photoKey(post))),
             post: post,
             avatar: _avatar(post['author'] as String, 36),
             request: widget.request,
             onAuthor: () => _open(post['author'] as String),
-            onLike: _loading || _more || _busy.contains(post['id'])
-                ? null
-                : () => _changePost(post),
-            onDelete:
-                !_busy.contains(post['id']) && post['author'] == widget.viewer
-                    ? () => _changePost(post, delete: true)
-                    : null,
+            onLike: _loading ? null : () => _changePost(post),
+            onDelete: post['author'] == widget.viewer
+                ? () => _changePost(post, delete: true)
+                : null,
           ),
       if (_next != null && !_loading && !_failed)
         Center(
             child: TextButton(
                 onPressed: _more ? null : () => _load(more: true),
-                child: Text(_more ? 'Загрузка…' : 'Показать ещё'))),
+                child: Text(_more
+                    ? 'Загрузка…'
+                    : _pageFailed
+                        ? 'Повторить'
+                        : 'Показать ещё'))),
     ];
     if (widget.profileHeader case final header?) {
       return RefreshIndicator(
@@ -341,6 +452,8 @@ class _ShadeFeedState extends State<ShadeFeed>
           await _load();
         },
         child: CustomScrollView(
+          controller: _scroll,
+          scrollCacheExtent: const ScrollCacheExtent.viewport(2),
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(child: header),
@@ -415,6 +528,8 @@ class _ShadeFeedState extends State<ShadeFeed>
         child: LayoutBuilder(builder: (context, constraints) {
           final margin = max(12.0, (constraints.maxWidth - 620) / 2);
           return ListView.builder(
+            controller: _scroll,
+            scrollCacheExtent: const ScrollCacheExtent.viewport(2),
             physics: const AlwaysScrollableScrollPhysics(),
             padding:
                 EdgeInsets.fromLTRB(margin, 12, margin, widget.bottomPadding),
@@ -443,7 +558,12 @@ class _ProfileFeedWidth extends StatelessWidget {
 }
 
 class _MediaTile extends StatefulWidget {
-  const _MediaTile({super.key, required this.post, required this.request});
+  final _FeedPhotos photos;
+  const _MediaTile(
+      {super.key,
+      required this.photos,
+      required this.post,
+      required this.request});
   final Map<String, dynamic> post;
   final FeedRequest request;
 
@@ -454,11 +574,8 @@ class _MediaTile extends StatefulWidget {
 class _MediaTileState extends State<_MediaTile> {
   late Future<Uint8List> _photo = _loadPhoto();
 
-  Future<Uint8List> _loadPhoto() async {
-    final result =
-        await widget.request('feed.photo', {'id': widget.post['id']}) as Map;
-    return base64Decode(result['photo'] as String);
-  }
+  Future<Uint8List> _loadPhoto() => widget.photos.load(
+      _photoKey(widget.post), widget.post['id'] as String, widget.request);
 
   @override
   Widget build(BuildContext context) {
@@ -523,7 +640,8 @@ class _MediaTileState extends State<_MediaTile> {
                           )),
                   child: ClipRRect(
                       borderRadius: BorderRadius.circular(9),
-                      child: Image.memory(bytes, fit: BoxFit.cover)),
+                      child: Image.memory(bytes,
+                          cacheWidth: 420, fit: BoxFit.cover)),
                 ));
           },
         ));
@@ -531,8 +649,10 @@ class _MediaTileState extends State<_MediaTile> {
 }
 
 class _PostCard extends StatefulWidget {
+  final _FeedPhotos photos;
   const _PostCard(
       {super.key,
+      required this.photos,
       required this.post,
       required this.request,
       required this.avatar,
@@ -543,7 +663,7 @@ class _PostCard extends StatefulWidget {
   final Widget avatar;
   final FeedRequest request;
   final VoidCallback onAuthor;
-  final VoidCallback? onLike;
+  final Future<void> Function()? onLike;
   final VoidCallback? onDelete;
 
   @override
@@ -551,6 +671,16 @@ class _PostCard extends StatefulWidget {
 }
 
 class _PostCardState extends State<_PostCard> {
+  bool _liking = false;
+  Future<void> _like() async {
+    setState(() => _liking = true);
+    try {
+      await widget.onLike!();
+    } finally {
+      if (mounted) setState(() => _liking = false);
+    }
+  }
+
   Future<Uint8List>? _photo;
 
   @override
@@ -559,11 +689,8 @@ class _PostCardState extends State<_PostCard> {
     if (widget.post['hasPhoto'] == true) _photo = _loadPhoto();
   }
 
-  Future<Uint8List> _loadPhoto() async {
-    final result =
-        await widget.request('feed.photo', {'id': widget.post['id']}) as Map;
-    return base64Decode(result['photo'] as String);
-  }
+  Future<Uint8List> _loadPhoto() => widget.photos.load(
+      _photoKey(widget.post), widget.post['id'] as String, widget.request);
 
   @override
   Widget build(BuildContext context) {
@@ -597,7 +724,7 @@ class _PostCardState extends State<_PostCard> {
                             : IconButton(
                                 tooltip: 'Удалить публикацию',
                                 icon: const Icon(Icons.delete_outline),
-                                onPressed: widget.onDelete,
+                                onPressed: _liking ? null : widget.onDelete,
                               ),
                       ),
                       if ((post['text'] as String).isNotEmpty)
@@ -612,29 +739,44 @@ class _PostCardState extends State<_PostCard> {
                           label: const Text('Воспроизвести видео'),
                         ),
                       if (_photo != null)
-                        FutureBuilder<Uint8List>(
-                          future: _photo,
-                          builder: (context, snapshot) {
-                            if (snapshot.hasError) {
-                              return TextButton(
-                                  onPressed: () =>
-                                      setState(() => _photo = _loadPhoto()),
-                                  child: const Text('Повторить загрузку фото'));
-                            }
-                            final photo = snapshot.data;
-                            return photo == null
-                                ? const SizedBox(
-                                    height: 130,
-                                    child: Center(
-                                        child: CircularProgressIndicator()))
-                                : ConstrainedBox(
-                                    constraints:
-                                        const BoxConstraints(maxHeight: 520),
-                                    child: Image.memory(photo,
-                                        fit: BoxFit.contain,
-                                        semanticLabel: 'Фото публикации'),
-                                  );
-                          },
+                        AspectRatio(
+                          aspectRatio: 1.2,
+                          child: FutureBuilder<Uint8List>(
+                            future: _photo,
+                            builder: (context, snapshot) {
+                              if (snapshot.hasError) {
+                                return TextButton(
+                                    onPressed: () =>
+                                        setState(() => _photo = _loadPhoto()),
+                                    child:
+                                        const Text('Повторить загрузку фото'));
+                              }
+                              final photo = snapshot.data;
+                              if (photo == null)
+                                return const ColoredBox(
+                                    color: Color(0xff171719));
+                              return GestureDetector(
+                                onTap: () => showDialog<void>(
+                                  context: context,
+                                  builder: (_) => Dialog(
+                                    backgroundColor: Colors.black,
+                                    child: Stack(
+                                        alignment: AlignmentDirectional.topEnd,
+                                        children: [
+                                          InteractiveViewer(
+                                              child: Image.memory(photo,
+                                                  fit: BoxFit.contain)),
+                                          const CloseButton(
+                                              color: Colors.white),
+                                        ]),
+                                  ),
+                                ),
+                                child: Image.memory(photo,
+                                    fit: BoxFit.contain,
+                                    semanticLabel: 'Фото публикации'),
+                              );
+                            },
+                          ),
                         ),
                       Align(
                         alignment: Alignment.centerLeft,
@@ -643,7 +785,9 @@ class _PostCardState extends State<_PostCard> {
                           child: Tooltip(
                             message: liked ? 'Убрать лайк' : 'Нравится',
                             child: TextButton.icon(
-                              onPressed: widget.onLike,
+                              onPressed: _liking || widget.onLike == null
+                                  ? null
+                                  : _like,
                               icon: Icon(
                                   liked
                                       ? Icons.favorite

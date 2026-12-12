@@ -1,9 +1,69 @@
+import 'dart:async';
+import 'package:shade/features/feed/shade_feed.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shade/features/web/presentation/alpha_app.dart';
 import 'package:shade/features/web/presentation/alpha_controller.dart';
 
 void main() {
+  testWidgets('buffered feed keeps geometry and reuses photos across scrolling',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final gate = Completer<void>();
+    final hits = <String, int>{};
+    var pages = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: ShadeFeed(
+            viewer: 'viewer',
+            request: (op, body) async {
+              if (op == 'feed.list') {
+                pages++;
+                final start = body['before'] == null ? 0 : 20;
+                return {
+                  'posts': [
+                    for (var i = start; i < start + 20; i++)
+                      {
+                        ...post('author', 'row $i', false),
+                        'id': '$i',
+                        'hasPhoto': true
+                      }
+                  ],
+                  if (start == 0) 'next': {'id': '19', 'createdAt': 10000000}
+                };
+              }
+              expect(op, 'feed.photo');
+              hits.update(body['id'] as String, (n) => n + 1,
+                  ifAbsent: () => 1);
+              await gate.future;
+              return {
+                'photo':
+                    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+              };
+            })));
+    await tester.pump();
+    await tester.pump();
+    expect(hits.length, 3);
+    final top = tester.getTopLeft(find.text('row 1')).dy;
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('row 1')).dy, top);
+    expect(hits.length, greaterThan(3));
+    final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
+    for (var i = 0; i < 30 && pages == 1; i++) {
+      scroll.jumpTo(scroll.offset + 400);
+      await tester.pumpAndSettle();
+    }
+    expect(pages, 2);
+    expect(find.text('row 0'), findsNothing);
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.text('row 0'), findsOneWidget);
+    expect(hits.length, greaterThanOrEqualTo(19));
+    expect(hits.values, everyElement(1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('open a profile from the web feed, follow, like and publish',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
