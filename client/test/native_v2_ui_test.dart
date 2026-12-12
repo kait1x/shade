@@ -436,6 +436,9 @@ void main() {
       expect(size.height, greaterThanOrEqualTo(48));
     }
     expect(find.text('99+'), findsOneWidget);
+    final first = find.byKey(const ValueKey('long_display_name_for_chat_row_0'));
+    final avatar = find.descendant(of: first, matching: find.byType(AvatarView));
+    expect(tester.getSize(avatar), const Size.square(46));
     expect(find.byKey(const ValueKey('long_display_name_for_chat_row_95')),
         findsNothing);
 
@@ -457,11 +460,29 @@ void main() {
     expect(tester.getTopLeft(bottomPeer).dy,
         greaterThanOrEqualTo(tester.getTopLeft(scroll).dy));
     expect(tester.getBottomLeft(bottomPeer).dy,
-        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy));
+        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy - 16));
     expect(bottomPeer.hitTestable(), findsOneWidget);
+
+    // A taller system navigation inset must keep the last chat in view.
+    view.padding = const FakeViewPadding(top: 48, bottom: 112);
+    view.viewPadding = view.padding;
+    await tester.pumpAndSettle();
+    expect(position.extentAfter, 0);
+    expect(bottomPeer.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(bottomPeer).dy,
+        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy - 16));
+    expect(tester.getBottomLeft(button).dy, lessThan(tester.getTopLeft(dock).dy));
+    expect(tester.getBottomLeft(targets.first).dy,
+        lessThanOrEqualTo(630 - 56));
     await tester.drag(scroll, const Offset(0, 180));
     await tester.pumpAndSettle();
     expect(tester.getSize(button), const Size(48, 48));
+    final previousOffset = position.pixels;
+    expect(position.extentAfter, greaterThan(0));
+    view.padding = const FakeViewPadding(top: 48, bottom: 144);
+    view.viewPadding = view.padding;
+    await tester.pumpAndSettle();
+    expect(position.pixels, previousOffset);
     expect(tester.takeException(), isNull);
   });
 

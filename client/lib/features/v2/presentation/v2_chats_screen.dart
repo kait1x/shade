@@ -435,7 +435,7 @@ class _ChatTileState extends State<_ChatTile> {
               : ref.watch(_chatTypingProvider(chat.peer)).valueOrNull,
           avatar: AvatarView(
             name: title,
-            size: 50,
+            size: ShadeChatRow.avatarSize,
             saved: isSelf,
             image: profile?.image,
             frame: profile?.frame ?? AvatarFrame.none,

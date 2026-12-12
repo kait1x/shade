@@ -37,7 +37,7 @@ class ShadeFeed extends StatefulWidget {
   final Widget? profileHeader, collection;
   final bool media, showCollection;
   final VoidCallback? onPostsChanged;
-  final ValueChanged<String>? openAuthor;
+  final Future<void> Function(String)? openAuthor;
 
   static Future<void> profile(
       BuildContext context, String viewer, String author, FeedRequest request,
@@ -230,11 +230,12 @@ class _ShadeFeedState extends State<ShadeFeed>
   Future<void> _open(String account) async {
     if (account == widget.author) return;
     if (widget.openAuthor case final open?) {
-      open(account);
-      return;
+      await open(account);
+      if (account == widget.viewer) return;
+    } else {
+      await ShadeFeed.profile(context, widget.viewer, account, widget.request,
+          avatar: widget.avatar);
     }
-    await ShadeFeed.profile(context, widget.viewer, account, widget.request,
-        avatar: widget.avatar);
     if (mounted) await _load();
   }
 
@@ -267,10 +268,21 @@ class _ShadeFeedState extends State<ShadeFeed>
         ),
       if (_loading) const Center(child: CircularProgressIndicator()),
       if (!_loading && _failed)
-        ListTile(
-            title: const Text('Не удалось загрузить публикации'),
-            trailing: TextButton(
-                onPressed: () => _load(), child: const Text('Повторить'))),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            children: [
+              const Text('Не удалось загрузить публикации'),
+              TextButton(
+                onPressed: () => _load(),
+                child: const Text('Повторить'),
+              ),
+            ],
+          ),
+        ),
       if (!_loading && !_failed && _posts.isEmpty)
         ListTile(
           title: Text(author == null

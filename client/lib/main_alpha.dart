@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'core/theme/shade_theme.dart';
@@ -44,8 +43,7 @@ Future<void> main() async {
   final bytes = (await response.arrayBuffer().toDart).toDart;
   await (FontLoader('ShadeEmoji')..addFont(Future.value(ByteData.view(bytes))))
       .load();
-  // Accessible DOM also makes browser verification exercise the real controls.
-  SemanticsBinding.instance.ensureSemantics();
+  // Flutter activates web semantics on demand for assistive technology.
   final controller = AlphaController((action, payload) async {
     final result = jsonDecode(
         (await _action(action.toJS, jsonEncode(payload).toJS).toDart)

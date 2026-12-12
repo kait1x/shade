@@ -61,6 +61,8 @@ class _VoicePlayerState extends State<_VoicePlayer> with WidgetsBindingObserver 
   VoiceWaveformData? _waveform;
   bool _playing = false;
   bool _busy = false;
+  bool _foreground = WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
   bool _polling = false;
   bool _active = false;
   int _revision = 0;
@@ -77,7 +79,11 @@ class _VoicePlayerState extends State<_VoicePlayer> with WidgetsBindingObserver 
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _active) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) {
+      _timer?.cancel();
+      _timer = null;
+    } else if (_active) {
       unawaited(_update('voice.status'));
     }
   }
@@ -134,7 +140,7 @@ class _VoicePlayerState extends State<_VoicePlayer> with WidgetsBindingObserver 
         final duration = seconds(status['duration']);
         if (duration > 0) _duration = duration;
       });
-      if (_playing) {
+      if (_playing && _foreground) {
         _timer ??= Timer.periodic(
           const Duration(milliseconds: 200),
           (_) => _update('voice.status'),
@@ -274,7 +280,20 @@ class _ShellState extends State<_Shell> {
   bool _settings = false;
   bool _peerProfile = false;
   String? _feedPeer;
+  Completer<void>? _feedProfileClosed;
   bool _newChat = false;
+
+  void _closeFeedProfile() {
+    _feedPeer = null;
+    _feedProfileClosed?.complete();
+    _feedProfileClosed = null;
+  }
+
+  @override
+  void dispose() {
+    _closeFeedProfile();
+    super.dispose();
+  }
 
   void _selectTab(int tab) {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -298,7 +317,7 @@ class _ShellState extends State<_Shell> {
         if (overlay) {
           setState(() {
             _newChat = _settings = _peerProfile = false;
-            _feedPeer = null;
+            _closeFeedProfile();
           });
         } else if (_tab != _chats) {
           _selectTab(_chats);
@@ -313,11 +332,14 @@ class _ShellState extends State<_Shell> {
                 viewer: c.account,
                 request: c.dispatch,
                 avatar: _feedAvatar(c),
-                openAuthor: (author) {
+                openAuthor: (author) async {
                   if (author == c.account) {
                     _selectTab(4);
                   } else {
+                    if (_feedPeer != null) return;
+                    final closed = _feedProfileClosed = Completer<void>();
                     setState(() => _feedPeer = author);
+                    await closed.future;
                   }
                 },
                 bottomPadding: 92,
@@ -335,10 +357,13 @@ class _ShellState extends State<_Shell> {
                   offstage: !wide && peer != null,
                   child: ExcludeFocus(
                     excluding: !wide && peer != null,
-                    child: _Chats(
-                      controller: c,
-                      keyboardOpen: keyboardOpen,
-                      newChat: () => setState(() => _newChat = true),
+                    child: TickerMode(
+                      enabled: wide || peer == null,
+                      child: _Chats(
+                        controller: c,
+                        keyboardOpen: keyboardOpen,
+                        newChat: () => setState(() => _newChat = true),
+                      ),
                     ),
                   ),
                 ),
@@ -382,7 +407,11 @@ class _ShellState extends State<_Shell> {
         child: Scaffold(
           extendBody: showDock,
           bottomNavigationBar: showDock
-              ? ShadeTabDock(selectedIndex: _tab, onSelected: _selectTab)
+              ? ShadeTabDock(
+                  selectedIndex: _tab,
+                  onSelected: _selectTab,
+                  filterBackdrop: wide || _tab != _chats,
+                )
               : null,
           body: SafeArea(
             bottom: false,
@@ -415,7 +444,7 @@ class _ShellState extends State<_Shell> {
                       openChat: () async {
                         await c.act('select', {'account': author, 'start': true});
                         if (!mounted || _feedPeer != author) return;
-                        _feedPeer = null;
+                        _closeFeedProfile();
                         _selectTab(_chats);
                       },
                     )
@@ -577,45 +606,57 @@ class _ChatsState extends State<_Chats> {
                             'video' => 'Видео',
                             _ => null,
                           };
-                      return ShadeChatRow(
-                        connection: isSelf ? null : c.connections[peer],
+                      final status = mine && latest != null
+                          ? AlphaController.status(latest)
+                          : null;
+                      final connection = isSelf ? null : c.connections[peer];
+                      final unread = isSelf ? 0 : c.unread(peer);
+                      final pinned = _preferences.pinned(peer);
+                      final favorite = _preferences.favorite(peer);
+                      final selected = c.selected == peer;
+                      final expires = isSelf ? null : (typing[peer] as num?)?.toInt();
+                      return _ChatListEntry(
                         key: ValueKey(peer),
-                        title: isSelf ? 'Избранное' : c.peerName(peer),
-                        preview: text == null
-                            ? (isSelf ? 'Ваши личные заметки' : 'Нет сообщений')
-                            : (mine && !isSelf ? 'Вы: $text' : text),
-                        time: (latest?['createdAt'] as num?)?.toInt(),
-                        mediaMime: mime,
-                        thumbnailKey: hasPhoto ? (c.account, ref) : null,
-                        loadThumbnail: hasPhoto ? () async {
-                          final data = media!['data'] ??
-                              await c.dispatch('message.photo', {'ref': ref});
-                          return data is String ? base64Decode(data) : null;
-                        } : null,
-                        status: mine && latest != null
-                            ? AlphaController.status(latest)
-                            : null,
-                        unreadCount: isSelf ? 0 : c.unread(peer),
-                        confirmed: info['unverified'] != true,
-                        selected: c.selected == peer,
-                        pinned: _preferences.pinned(peer),
-                        favorite: _preferences.favorite(peer),
-                        typingUntil:
-                            isSelf ? null : (typing[peer] as num?)?.toInt(),
-                        onAction: isSelf
-                            ? null
-                            : (action) => changeShadeChatPreference(
-                                context, _preferences, peer, action),
-                        avatar: AccountAvatar(
-                            controller: c,
-                            account: peer,
-                            size: 50,
-                            favorites: isSelf),
-                        onOpen: () {
-                          focus.unfocus();
-                          ShadeMotion.selection(context);
-                          c.act('select', {'account': peer});
-                        },
+                        inputs: (c, c.account, ref, mine, text, mime, media?['data'],
+                          latest?['createdAt'], status, info['name'], info['frame'],
+                          info['avatarDigest'], info['unverified'], unread, selected,
+                          pinned, favorite, expires, connection),
+                        buildRow: (context) => ShadeChatRow(
+                          connection: connection,
+                          title: isSelf ? 'Избранное' : c.peerName(peer),
+                          preview: text == null
+                              ? (isSelf ? 'Ваши личные заметки' : 'Нет сообщений')
+                              : (mine && !isSelf ? 'Вы: $text' : text),
+                          time: (latest?['createdAt'] as num?)?.toInt(),
+                          mediaMime: mime,
+                          thumbnailKey: hasPhoto ? (c.account, ref) : null,
+                          loadThumbnail: hasPhoto ? () async {
+                            final data = media!['data'] ??
+                                await c.dispatch('message.photo', {'ref': ref});
+                            return data is String ? base64Decode(data) : null;
+                          } : null,
+                          status: status,
+                          unreadCount: unread,
+                          confirmed: info['unverified'] != true,
+                          selected: selected,
+                          pinned: pinned,
+                          favorite: favorite,
+                          typingUntil: expires,
+                          onAction: isSelf
+                              ? null
+                              : (action) => changeShadeChatPreference(
+                                  context, _preferences, peer, action),
+                          avatar: AccountAvatar(
+                              controller: c,
+                              account: peer,
+                              size: ShadeChatRow.avatarSize,
+                              favorites: isSelf),
+                          onOpen: () {
+                            focus.unfocus();
+                            ShadeMotion.selection(context);
+                            c.act('select', {'account': peer});
+                          },
+                        ),
                       );
                     },
                     childCount: peers.length,
@@ -628,6 +669,30 @@ class _ChatsState extends State<_Chats> {
       ),
     );
   }
+}
+
+// Keep the row subtree while a projection updates a different contact. The
+// sliver owns its lifetime, including eviction when it scrolls out of cache.
+class _ChatListEntry extends StatefulWidget {
+  const _ChatListEntry({super.key, required this.inputs, required this.buildRow});
+  final Record inputs;
+  final WidgetBuilder buildRow;
+
+  @override
+  State<_ChatListEntry> createState() => _ChatListEntryState();
+}
+
+class _ChatListEntryState extends State<_ChatListEntry> {
+  Widget? _row;
+
+  @override
+  void didUpdateWidget(_ChatListEntry oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.inputs != oldWidget.inputs) _row = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => _row ??= widget.buildRow(context);
 }
 
 String? _statusLine(AlphaController c, String peer) {
@@ -943,9 +1008,12 @@ class _ConversationState extends State<_Conversation>
           _trackBottom();
         } else if (added.isNotEmpty && atBottom) {
           // Reversed list: the latest message lives at offset 0.
-          scroll.animateTo(0,
-              duration: ShadeMotion.duration(context, 180),
-              curve: Curves.easeOut);
+          final duration = ShadeMotion.duration(context, 180);
+          if (!widget.visible || duration == Duration.zero) {
+            _jumpToBottom();
+          } else {
+            scroll.animateTo(0, duration: duration, curve: Curves.easeOut);
+          }
         }
         if (widget.visible && atBottom && items.isNotEmpty) {
           c.act('read', {'account': peer, 'until': items.last['createdAt']});
@@ -2217,9 +2285,7 @@ class _AccountAvatarState extends State<AccountAvatar> {
       return AvatarView(
           name: c.account, image: bytes, frame: frame, size: widget.size);
     }
-    final peer = c.peers
-        .where((p) => p['account'] == widget.account)
-        .fold<Map<String, dynamic>?>(null, (acc, p) => p);
+    final peer = c.peerInfo(widget.account);
     final frame = AvatarFrame.values.firstWhere(
         (f) => f.name == (peer?['frame'] ?? 'none'),
         orElse: () => AvatarFrame.none);

@@ -1420,6 +1420,7 @@ function sessionOverlay(show) {
 let compactChat = false;
 let renderFrame = null;
 let projectedMessages = null;
+let projectedParticipants = new Set();
 let projectedAccount = null;
 const pendingPeerMeta = new Set();
 const peerMetaRetryAt = new Map();
@@ -1435,8 +1436,19 @@ function render() {
 function renderNow() {
   hookDialogRouting();
   if (MIGRATION_HOLD_CODES.has(client.lastError)) refreshDialogRouting(selected);
+  const messageSource = client.state.messages;
+  const messageAccount = client.session.account;
+  const mediaProjectionUnchanged = compactChat && projectedMessages === messageSource &&
+    projectedAccount === messageAccount;
+  if (!mediaProjectionUnchanged) {
+    projectedParticipants = new Set();
+    for (const message of messageSource) {
+      projectedParticipants.add(message.from);
+      projectedParticipants.add(message.to);
+    }
+  }
   const chatAccounts = new Set([...Object.keys(client.state.contacts),
-    ...client.state.messages.flatMap(m => [m.from, m.to]), ...(client.unverified || [])]);
+    ...projectedParticipants, ...(client.unverified || [])]);
   if (selected) chatAccounts.add(selected);
   const accounts = [...new Set([...users.map(u => u.account), ...chatAccounts])]
     .filter(a => a !== client.session.account);
@@ -1472,10 +1484,6 @@ function renderNow() {
     }
     return { name: cached.name, handle: cached.handle, aliases: cached.aliases, avatarDigest: cached.digest, frame: cached.frame };
   };
-  const messageSource = client.state.messages;
-  const messageAccount = client.session.account;
-  const mediaProjectionUnchanged = compactChat && projectedMessages === messageSource &&
-    projectedAccount === messageAccount;
   const reactions = mediaProjectionUnchanged ? null : projectChatReactions(messageSource, messageAccount);
   window.shadeReceive(JSON.stringify({
     account: messageAccount, selected, connection, connected,

@@ -17,6 +17,8 @@ void main() {
           return {
             'accounts': ['bob']
           };
+        case 'feed.profile':
+          return {'following': following};
         case 'feed.follow':
           following = body['following'] as bool;
           return {'following': following};
@@ -59,7 +61,7 @@ void main() {
     await tester.tap(find.byTooltip('Нравится'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Убрать лайк'), findsOneWidget);
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('Назад к переписке'));
     await tester.pumpAndSettle();
     expect(find.text('Пост Бориса'), findsOneWidget);
     await tester.tap(find.byTooltip('Создать публикацию'));

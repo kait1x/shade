@@ -587,11 +587,11 @@ final v2RouterProvider = Provider<GoRouter>((ref) {
                             viewer: social.repo.account,
                             request: social.feed,
                             avatar: V2Social.feedAvatar,
-                            openAuthor: (account) {
+                            openAuthor: (account) async {
                               if (account == social.repo.account) {
                                 context.go('/profile');
                               } else {
-                                Navigator.of(context, rootNavigator: true).push<void>(
+                                await Navigator.of(context, rootNavigator: true).push<void>(
                                   MaterialPageRoute(builder: (_) => PeerProfile(account)),
                                 );
                               }

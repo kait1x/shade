@@ -4,6 +4,7 @@ import 'package:shade/core/widgets/shade_connection.dart';
 import 'package:shade/core/data/chat_connections.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shade/core/widgets/avatar_view.dart';
 import 'package:shade/core/widgets/shade_chat_list.dart';
 import 'package:shade/core/widgets/shade_tab_dock.dart';
 import 'package:shade/features/web/presentation/alpha_app.dart';
@@ -23,15 +24,16 @@ void main() {
     addTearDown(view.resetPadding);
     addTearDown(view.resetViewPadding);
     addTearDown(view.resetViewInsets);
+    const peerCount = 64;
     final controller = AlphaController((_, __) async => null);
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day, 8, 41);
     controller.apply({
       'account': 'alice',
       'connected': true,
-      'peers': [for (var index = 0; index < 24; index++)
+      'peers': [for (var index = 0; index < peerCount; index++)
         {'account': 'peer_$index', 'pinned': true}],
-      'messages': [for (var index = 0; index < 24; index++)
+      'messages': [for (var index = 0; index < peerCount; index++)
         {'ref': 'm$index', 'from': 'peer_$index', 'to': 'alice',
           'text': 'Сообщение $index', 'status': 'received',
           'createdAt': today.subtract(Duration(days: index)).millisecondsSinceEpoch}],
@@ -42,7 +44,9 @@ void main() {
     expect(find.text('Избранные'), findsNothing);
     expect(find.text('08:41'), findsOneWidget);
     final first = find.byKey(const ValueKey('peer_0'));
-    expect(tester.getSize(first).height, 70);
+    expect(tester.getSize(first).height, 66);
+    final avatar = find.descendant(of: first, matching: find.byType(AvatarView));
+    expect(tester.getSize(avatar), const Size.square(46));
     final scroll = find.byKey(const PageStorageKey('web-chats-scroll'));
     final button = find.byKey(const ValueKey('v2-compose'));
     expect(tester.getBottomLeft(scroll).dy,
@@ -52,14 +56,22 @@ void main() {
         .position;
     position.jumpTo(position.maxScrollExtent);
     await tester.pumpAndSettle();
-    final last = find.byKey(const ValueKey('peer_23'));
+    final last = find.byKey(const ValueKey('peer_${peerCount - 1}'));
     expect(last.hitTestable(), findsOneWidget);
     expect(tester.getTopLeft(last).dy,
         greaterThanOrEqualTo(tester.getTopLeft(scroll).dy));
     expect(tester.getBottomLeft(last).dy,
-        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy));
+        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy - 16));
     expect(tester.getBottomLeft(button).dy,
         lessThan(tester.getTopLeft(find.byType(ShadeTabDock)).dy));
+
+    // Browser controls can reduce the visible viewport while at the end.
+    view.physicalSize = const Size(320, 570);
+    await tester.pumpAndSettle();
+    expect(position.extentAfter, 0);
+    expect(last.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(last).dy,
+        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy - 16));
 
     view.viewInsets = const FakeViewPadding(bottom: 240);
     await tester.pumpAndSettle();
@@ -68,6 +80,32 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
+  });
+
+  testWidgets('typing updates only the affected chat row', (tester) async {
+    final c = AlphaController((_, __) async => null);
+    final state = {
+      'account': 'alice',
+      'peers': [
+        {'account': 'bob', 'pinned': true},
+        {'account': 'eve', 'pinned': true},
+      ],
+      'messages': [],
+    };
+    c.apply(state);
+    await tester.pumpWidget(ShadeAlphaApp(controller: c));
+    await tester.pumpAndSettle();
+    ShadeChatRow row(String peer) => tester.widget(find.descendant(
+        of: find.byKey(ValueKey(peer)), matching: find.byType(ShadeChatRow)));
+    final bob = row('bob');
+    final eve = row('eve');
+    c.apply({...state, 'typing': {'bob': DateTime.now().millisecondsSinceEpoch + 5000}});
+    await tester.pump();
+    expect(row('bob'), isNot(same(bob)));
+    expect(row('eve'), same(eve));
+    expect(find.text('Печатает…'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    c.dispose();
   });
 
   testWidgets('Connection expires at the server deadline even while offline',

@@ -83,6 +83,7 @@ class ShadeChatsHeader extends StatelessWidget {
     return ShadeFrosted(
         radius: 13,
         blur: true,
+        filterBackdrop: false,
         child: ListenableBuilder(
           listenable: focusNode,
           builder: (context, child) => AnimatedContainer(
@@ -144,8 +145,7 @@ class ShadeChatsHeader extends StatelessWidget {
   }
 }
 
-/// Keeps the scroll content behind the dock while reserving enough room for
-/// the last row to clear the whole compose button at the end of the list.
+/// Ends the scroll viewport above the compose button and the bottom dock.
 class ShadeChatListLayout extends StatelessWidget {
   const ShadeChatListLayout({
     super.key,
@@ -173,10 +173,13 @@ class ShadeChatListLayout extends StatelessWidget {
           Expanded(
             child: CustomScrollView(
               key: scrollKey,
+              physics: const _ChatListScrollPhysics(),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               slivers: [
                 ...slivers,
-                const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                SliverToBoxAdapter(
+                  child: SizedBox(height: keyboardOpen ? 8 : 16),
+                ),
               ],
             ),
           ),
@@ -196,6 +199,37 @@ class ShadeChatListLayout extends StatelessWidget {
   }
 }
 
+class _ChatListScrollPhysics extends ScrollPhysics {
+  const _ChatListScrollPhysics({super.parent});
+
+  @override
+  _ChatListScrollPhysics applyTo(ScrollPhysics? ancestor) =>
+      _ChatListScrollPhysics(parent: buildParent(ancestor));
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) {
+    // The dock or browser toolbar can reduce the viewport at rest. Keep the
+    // last row visible when the reader had already reached the end.
+    if (!isScrolling &&
+        oldPosition.extentBefore > 0 &&
+        oldPosition.pixels == oldPosition.maxScrollExtent &&
+        newPosition.viewportDimension < oldPosition.viewportDimension) {
+      return newPosition.maxScrollExtent;
+    }
+    return super.adjustPositionForNewDimensions(
+      oldPosition: oldPosition,
+      newPosition: newPosition,
+      isScrolling: isScrolling,
+      velocity: velocity,
+    );
+  }
+}
+
 class ShadeComposeButton extends StatelessWidget {
   const ShadeComposeButton({super.key, required this.onPressed});
 
@@ -208,6 +242,7 @@ class ShadeComposeButton extends StatelessWidget {
         child: ShadeTapScale(
           child: ShadeFrosted(
               blur: true,
+              filterBackdrop: false,
               radius: 16,
               child: FloatingActionButton(
                 key: const ValueKey('v2-compose'),
@@ -227,6 +262,8 @@ class ShadeComposeButton extends StatelessWidget {
 }
 
 class ShadeChatRow extends StatelessWidget {
+  static const avatarSize = 46.0;
+
   const ShadeChatRow({
     super.key,
     required this.title,
@@ -291,7 +328,7 @@ class ShadeChatRow extends StatelessWidget {
             ? null
             : (event) => _menu(context, event.globalPosition),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 70),
+          constraints: const BoxConstraints(minHeight: 66),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(children: [

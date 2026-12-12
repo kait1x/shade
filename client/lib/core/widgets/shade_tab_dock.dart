@@ -9,9 +9,11 @@ class ShadeTabDock extends StatelessWidget {
     super.key,
     required this.selectedIndex,
     required this.onSelected,
+    this.filterBackdrop = true,
   });
 
   final int selectedIndex;
+  final bool filterBackdrop;
   final ValueChanged<int> onSelected;
 
   static const _destinations = [
@@ -37,6 +39,7 @@ class ShadeTabDock extends StatelessWidget {
           child: ShadeFrosted(
             radius: 21,
             blur: true,
+            filterBackdrop: filterBackdrop,
             child: Padding(
               padding: const EdgeInsets.all(4),
               child: Stack(children: [

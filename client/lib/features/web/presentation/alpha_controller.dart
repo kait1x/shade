@@ -30,7 +30,10 @@ class AlphaController extends ChangeNotifier {
   String? get selected => data['selected'] as String?;
   String get connection => data['connection'] as String? ?? 'Переподключение…';
   bool get connected => data['connected'] == true;
-  List<Map<String, dynamic>> get peers => _maps(data['peers']);
+  List<Map<String, dynamic>> _peers = const [];
+  final _peerInfo = <String, Map<String, dynamic>>{};
+  List<Map<String, dynamic>> get peers => _peers;
+  Map<String, dynamic>? peerInfo(String account) => _peerInfo[account];
   List<Map<String, dynamic>> _messages = const [];
   final _byPeer = <String, List<Map<String, dynamic>>>{};
   final _unread = <String, int>{};
@@ -78,12 +81,8 @@ class AlphaController extends ChangeNotifier {
 
   String peerName(String account) {
     if (account == this.account) return 'Избранное';
-    final peer = peers
-        .where((p) => p['account'] == account)
-        .map((p) => p['name'] as String?)
-        .firstWhere((name) => name != null && name.isNotEmpty,
-            orElse: () => null);
-    return peer ?? account;
+    final name = peerInfo(account)?['name'] as String?;
+    return name == null || name.isEmpty ? account : name;
   }
 
   Future<void> act(String action, [Map<String, dynamic> payload = const {}]) =>
@@ -142,6 +141,12 @@ class AlphaController extends ChangeNotifier {
         !value.containsKey('messages');
     final reconnecting = value['connected'] == true && !connected;
     data = value;
+    _peers = List.unmodifiable(_maps(value['peers']));
+    _peerInfo.clear();
+    for (final peer in _peers) {
+      final id = peer['account'];
+      if (id is String) _peerInfo.putIfAbsent(id, () => peer);
+    }
     connections.setAccount(account);
     if (!retainMessages || reconnecting) connections.schedule();
     if (!retainMessages) {

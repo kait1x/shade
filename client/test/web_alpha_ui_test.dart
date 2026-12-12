@@ -193,6 +193,15 @@ void main() {
     await tester.pump();
     expect(position, closeTo(6, 1));
     expect(calls.where((action) => action == 'voice.seek'), hasLength(1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    final polls = calls.where((action) => action == 'voice.status').length;
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls.where((action) => action == 'voice.status'), hasLength(polls));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(calls.where((action) => action == 'voice.status'), hasLength(polls + 1));
     await tester.tap(find.byTooltip('Пауза'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Голосовое'), findsOneWidget);
@@ -635,8 +644,8 @@ void main() {
     // The full count stays available to assistive technology.
     expect(tester.widget<Text>(find.text('99+')).semanticsLabel,
         '120 непрочитанных');
-    expect(find.text('Повторить'), findsOneWidget);
-    await tester.tap(find.text('Повторить'));
+    expect(find.text('Нет связи · история на устройстве'), findsOneWidget);
+    await tester.tap(find.text('Нет связи · история на устройстве'));
     await tester.pumpAndSettle();
     expect(actions, contains('sync'));
     expect(tester.takeException(), isNull);
@@ -645,7 +654,7 @@ void main() {
     c.dispose();
   });
 
-  testWidgets('Alpha empty state opens the directory', (tester) async {
+  testWidgets('Alpha empty state opens the new conversation screen', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(() {
@@ -665,8 +674,8 @@ void main() {
     });
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    expect(find.text('Здесь начнётся общение'), findsOneWidget);
-    await tester.tap(find.text('Найти собеседника'));
+    expect(find.text('Начните разговор'), findsOneWidget);
+    await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     // Empty-state action opens the «Новый разговор» screen (directory removed).
     expect(find.text('Новый разговор'), findsOneWidget);
@@ -1061,6 +1070,9 @@ void main() {
     c.apply(data);
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
+    expect(avatarRequests, 0);
+    await tester.tap(find.text('Профиль'));
+    await tester.pumpAndSettle();
     expect(avatarRequests, 1);
     // A projection with the same digest must not refetch the bytes.
     c.apply({
@@ -1127,13 +1139,11 @@ void main() {
     c.apply(data);
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Профиль'));
+    await tester.tap(find.text('Профиль'));
     await tester.pumpAndSettle();
-    // The aluminium wall renders even with an empty inventory; the longer
-    // parity profile scrolls the lazy list to it first. The load is
-    // owner-scoped through the real adapter action.
-    await tester.dragUntilVisible(find.byType(ReferenceLid),
-        find.byType(ListView).first, const Offset(0, -300));
+    await tester.tap(find.text('Подарки').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(ReferenceLid));
     await tester.pumpAndSettle();
     expect(find.byType(ReferenceLid), findsOneWidget);
     final load =
@@ -1144,8 +1154,7 @@ void main() {
     // The dev hint is gone in the shipped profile.
     expect(find.textContaining('Обмен подарками появится'), findsNothing);
     // Editing an empty wall saves a real revision through the adapter.
-    await tester.dragUntilVisible(find.text('Оформить'),
-        find.byType(ListView).first, const Offset(0, -200));
+    await tester.ensureVisible(find.text('Оформить'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Оформить'));
     await tester.pumpAndSettle();
@@ -1236,11 +1245,11 @@ void main() {
       tester.view.resetViewInsets();
       c.apply(data);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Профиль'));
+      await tester.tap(find.text('Профиль'));
       await tester.pumpAndSettle();
-      // The longer parity profile scrolls the lazy list to the key card.
-      await tester.dragUntilVisible(find.text('Ключ шифрования'),
-          find.byType(ListView).first, const Offset(0, -300));
+      await tester.tap(find.byTooltip('Настройки'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Ключ шифрования'));
       await tester.pumpAndSettle();
       expect(find.text('Ключ шифрования'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -1350,14 +1359,19 @@ void main() {
     // Both panes stay mounted: the list header and the composer coexist.
     expect(find.text('Сообщения'), findsOneWidget);
     expect(find.byKey(const Key('message-field')), findsOneWidget);
-    // The profile replaces only the right pane.
-    await tester.tap(find.byTooltip('Профиль'));
+    // Returning from settings and profile restores both chat panes.
+    await tester.tap(find.text('Профиль'));
     await tester.pumpAndSettle();
-    // The longer parity profile scrolls the lazy list to the key card.
-    await tester.dragUntilVisible(find.text('Ключ шифрования'),
-        find.byType(ListView).first, const Offset(0, -300));
+    await tester.tap(find.byTooltip('Настройки'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Ключ шифрования'));
     await tester.pumpAndSettle();
     expect(find.text('Ключ шифрования'), findsOneWidget);
+    await tester.tap(find.byTooltip('Назад'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Чаты'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('message-field')), findsOneWidget);
     expect(find.text('Сообщения'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     c.dispose();

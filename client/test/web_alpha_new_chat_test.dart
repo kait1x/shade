@@ -71,7 +71,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Сообщения'), findsOneWidget);
     expect(find.text('stranger'), findsNothing);
-    await tester.tap(find.text('Написать'));
+    await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     // Референс нативного экрана: заголовок, крупный титул, описание, поле,
     // кнопка и информационный блок.
@@ -108,7 +108,7 @@ void main() {
     c.apply(projection());
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Написать'));
+    await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     bool enabled() => tester
         .widget<FilledButton>(find.byKey(const Key('new-chat-find')))
@@ -163,7 +163,7 @@ void main() {
     ]));
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Написать'));
+    await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const Key('new-chat-field')), '@Friend_2');
@@ -207,7 +207,7 @@ void main() {
     c.apply(projection());
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Написать'));
+    await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('new-chat-field')), 'kait1x');
     await tester.pump();
@@ -245,7 +245,7 @@ void main() {
     c.apply(projection());
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Написать'));
+    await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const Key('new-chat-field')), 'ghost_user');
@@ -292,7 +292,8 @@ void main() {
     expect(find.text('Ключ не сверен'), findsOneWidget);
     await tester.tap(find.byKey(const Key('conversation-profile')));
     await tester.pumpAndSettle();
-    expect(find.text('Профиль собеседника'), findsOneWidget);
+    await tester.tap(find.text('Настройки контакта'));
+    await tester.pumpAndSettle();
     expect(find.text('Ключ не сверен'), findsOneWidget);
     expect(
         find.textContaining('Закреплён автоматически при первом контакте'),
@@ -301,6 +302,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(
         actions.where((e) => e['action'] == 'verify').length, 1);
+    Navigator.of(tester.element(find.text('Сверить'))).pop();
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Назад к переписке'));
     await tester.pumpAndSettle();
     // Обратная совместимость: контакт без флага unverified — сверенный.
@@ -312,6 +315,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ключ не сверен'), findsNothing);
     await tester.tap(find.byKey(const Key('conversation-profile')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Настройки контакта'));
     await tester.pumpAndSettle();
     expect(find.text('Ключ собеседника проверен'), findsOneWidget);
     expect(find.text('Ключ не сверен'), findsNothing);
@@ -338,8 +343,8 @@ void main() {
     });
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    expect(find.text('Здесь начнётся общение'), findsOneWidget);
-    await tester.tap(find.text('Найти собеседника'));
+    expect(find.text('Начните разговор'), findsOneWidget);
+    await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     expect(find.text('Новый разговор'), findsOneWidget);
     expect(popScope(tester).canPop, isFalse);
@@ -349,7 +354,7 @@ void main() {
     expect(find.text('Сообщения'), findsOneWidget);
     expect(actions, isNot(contains('back')));
     // Системный жест назад закрывает экран поиска, а не приложение.
-    await tester.tap(find.text('Написать'));
+    await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
     await navigator.maybePop();
@@ -363,7 +368,7 @@ void main() {
     c.dispose();
   });
 
-  testWidgets('Широкий макет: экран поиска заменяет правую панель, список жив',
+  testWidgets('Широкий макет: после закрытия поиска список восстановлен',
       (tester) async {
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1;
@@ -379,9 +384,11 @@ void main() {
     ]));
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Написать'));
+    await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     expect(find.text('Новый разговор'), findsOneWidget);
+    await tester.tap(find.byTooltip('Назад'));
+    await tester.pumpAndSettle();
     expect(find.text('Сообщения'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

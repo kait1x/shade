@@ -65,7 +65,12 @@ abstract final class ShadeGlass {
                   child: const SizedBox(width: 30, height: 3),
                 ),
               ),
-              Flexible(child: builder(context)),
+              Flexible(
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: builder(context),
+                ),
+              ),
             ]),
           ),
         ),
@@ -79,10 +84,12 @@ class ShadeFrosted extends StatelessWidget {
       required this.child,
       this.radius = 18,
       this.blur = false,
+      this.filterBackdrop = true,
       this.blendMode = BlendMode.srcOver});
   final Widget child;
   final double radius;
   final bool blur;
+  final bool filterBackdrop;
   final BlendMode blendMode;
 
   @override
@@ -125,6 +132,7 @@ class ShadeFrosted extends StatelessWidget {
           : ClipRRect(
               borderRadius: corners,
               child: BackdropFilter(
+                enabled: filterBackdrop && !MediaQuery.disableAnimationsOf(context),
                 filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                 blendMode: blendMode,
                 child: surface,

@@ -26,12 +26,11 @@ void main() {
     });
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Профиль'));
+    await tester.tap(find.text('Профиль'));
     await tester.pumpAndSettle();
-    // The devices card sits far down the lazily-built profile list.
-    await tester.dragUntilVisible(
-        find.text('Добавить устройство'), find.byType(ListView).first,
-        const Offset(0, -600));
+    await tester.tap(find.byTooltip('Настройки'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Добавить устройство'));
     await tester.pumpAndSettle();
     expect(find.text('Добавить устройство'), findsOneWidget);
     expect(find.text('Этот браузер'), findsOneWidget);
@@ -54,11 +53,11 @@ void main() {
     });
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Профиль'));
+    await tester.tap(find.text('Профиль'));
     await tester.pumpAndSettle();
-    await tester.dragUntilVisible(
-        find.text('Добавить устройство'), find.byType(ListView).first,
-        const Offset(0, -600));
+    await tester.tap(find.byTooltip('Настройки'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Добавить устройство'));
     await tester.pumpAndSettle();
     expect(find.text('Добавить устройство'), findsOneWidget);
     c.dispose();
