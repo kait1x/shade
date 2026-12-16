@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -89,28 +90,42 @@ void main() {
   });
   testWidgets('PWA peers keep the frame after the real photo loads',
       (tester) async {
-    final photo = base64Encode(img.encodePng(img.Image(width: 2, height: 2)));
+    final photo = img.encodePng(img.Image(width: 2, height: 2));
+    final pending = Completer<Map<String, String>>();
+    var requests = 0;
     final controller = AlphaController((action, payload) async {
+      if (action == 'chat.connections') return null;
       expect(action, 'peer.avatar');
       expect(payload['account'], 'bob');
-      return {'image': photo};
-    })
-      ..data = {
+      requests++;
+      return pending.future;
+    });
+    try {
+      // The bridge uses apply(), which updates the indexed peer projection.
+      controller.apply({
         'account': 'alice',
         'peers': [
           {'account': 'bob', 'avatarDigest': 'photo1', 'frame': 'razorRelay'},
         ],
-      };
-    addTearDown(controller.dispose);
-    await tester.pumpWidget(MaterialApp(
-      home: Center(
-        child: AccountAvatar(controller: controller, account: 'bob', size: 46),
-      ),
-    ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    final avatar = tester.widget<AvatarView>(find.byType(AvatarView));
-    expect(avatar.image, isNotNull);
-    expect(avatar.frame, AvatarFrame.razorRelay);
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: Center(
+          child: AccountAvatar(controller: controller, account: 'bob', size: 46),
+        ),
+      ));
+
+      AvatarView avatar() => tester.widget<AvatarView>(find.byType(AvatarView));
+      expect(requests, 1);
+      expect(avatar().image, isNull);
+      expect(avatar().frame, AvatarFrame.razorRelay);
+      pending.complete({'image': base64Encode(photo)});
+      await tester.pump();
+      expect(avatar().image, orderedEquals(photo));
+      expect(avatar().frame, AvatarFrame.razorRelay);
+      expect(requests, 1);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }
   });
 }
