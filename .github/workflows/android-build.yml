@@ -44,6 +44,18 @@ jobs:
       - name: Install relay dependencies for compatibility tests
         working-directory: server
         run: npm ci
+      - name: Stage locked Linux libraries for Flutter tests
+        run: |
+          set -euo pipefail
+          rsa_root="${PUB_CACHE:-$HOME/.pub-cache}/hosted/pub.dev/fast_rsa-3.8.6/linux/shared"
+          rsa="$(find "$rsa_root" -type f -name librsa_bridge.so -exec file {} + | awk -F ': *' '/x86-64/ {print $1; exit}')"
+          test -n "$rsa"
+          install -D -m 755 "$rsa" build/linux/x64/debug/bundle/lib/librsa_bridge.so
+          test_libs="$(mktemp -d "$RUNNER_TEMP/shade-test-libs.XXXXXX")"
+          sqlite="$(ldconfig -p | awk '/libsqlite3\.so\.0 .*x86-64/ && !seen++ {print $NF}')"
+          test -r "$sqlite"
+          ln -s "$sqlite" "$test_libs/libsqlite3.so"
+          printf 'LD_LIBRARY_PATH=%s\n' "$test_libs" >> "$GITHUB_ENV"
       - name: Verify Android and web messaging compatibility
         run: flutter test --no-pub test/device_v2_protocol_test.dart test/device_v2_repository_test.dart
       - name: Verify the floating chat dock and compose
