@@ -176,6 +176,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(cancel, findsOneWidget);
       expect(find.text('Второй ответ'), findsOneWidget);
+      final notice = find.text(
+          'Не удалось отправить. Текст сохранён — попробуйте ещё раз.');
+      expect(notice, findsOneWidget);
+      // Retry through the real button after the failure Snackbar clears it.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(notice, findsNothing);
+      expect(send.hitTestable(), findsOneWidget);
       fail = false;
       await tester.tap(send);
       await tester.pumpAndSettle();

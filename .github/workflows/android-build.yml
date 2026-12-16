@@ -73,6 +73,7 @@ jobs:
         run: |
           flutter test --no-pub -j1 test/native_v2_ui_test.dart test/web_chat_lifecycle_test.dart --plain-name 'keeps a new quote while an earlier reply is sending'
           flutter test --no-pub -j1 test/voice_recording_indicator_test.dart test/voice_waveform_test.dart
+          flutter test --no-pub -j1 test/native_v2_ui_test.dart --plain-name 'Android composer sends a reaction, selected point and recorded voice'
           node --test ../server/test/voice-recording-ui.test.mjs
       - name: Build Web
         run: python3 tools/build_web_alpha.py

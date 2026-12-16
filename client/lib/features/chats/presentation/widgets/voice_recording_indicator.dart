@@ -98,7 +98,7 @@ class VoiceRecordingIndicator extends StatelessWidget {
                     tween: Tween<double>(begin: 0, end: value),
                     duration: duration,
                     curve: Curves.linear,
-                    builder: (_, progress, _) => track(progress),
+                    builder: (_, progress, __) => track(progress),
                   ),
           ),
         ],
