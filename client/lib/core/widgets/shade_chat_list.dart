@@ -508,16 +508,34 @@ class _ChatMediaPreview extends StatefulWidget {
 }
 
 class _ChatMediaPreviewState extends State<_ChatMediaPreview> {
-  late final Future<Uint8List?>? thumbnail =
-      widget.load == null ? null : Future.microtask(_loadThumbnail);
+  Future<Uint8List?>? thumbnail;
 
-  Future<Uint8List?> _loadThumbnail() async {
-    try {
-      final bytes = await widget.load!();
-      return mounted && bytes != null && bytes.isNotEmpty ? bytes : null;
-    } catch (_) {
-      return null;
-    }
+  @override
+  void initState() {
+    super.initState();
+    _ensureThumbnail();
+  }
+
+  @override
+  void didUpdateWidget(_ChatMediaPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _ensureThumbnail();
+  }
+
+  void _ensureThumbnail() {
+    // The row may first be laid out offstage, without a loader. Retain the
+    // same request on return; a changed thumbnailKey creates a new state.
+    final load = widget.load;
+    if (load == null) return;
+    thumbnail ??= Future.microtask(() async {
+      if (!mounted) return null;
+      try {
+        final bytes = await load();
+        return mounted && bytes != null && bytes.isNotEmpty ? bytes : null;
+      } catch (_) {
+        return null;
+      }
+    });
   }
 
   @override

@@ -56,12 +56,67 @@ class ShadeFeed extends StatefulWidget {
   State<ShadeFeed> createState() => _ShadeFeedState();
 }
 
+// One feed owns compressed bytes only. The server reserves each post ID even
+// after deletion; changing viewer or author discards this cache entirely.
+class _FeedPhotos {
+  static const _maxBytes = 16 * 1024 * 1024;
+  final _images = <String, Uint8List>{};
+  final _pending = <String, Future<Uint8List>>{};
+  int _bytes = 0;
+
+  void clear() {
+    _images.clear();
+    _pending.clear();
+    _bytes = 0;
+  }
+
+  void remove(String id) {
+    _pending.remove(id);
+    _bytes -= _images.remove(id)?.length ?? 0;
+  }
+
+  Future<Uint8List> load(String id, FeedRequest request) {
+    final hit = _images.remove(id);
+    if (hit != null) {
+      _images[id] = hit;
+      return SynchronousFuture(hit);
+    }
+    return _pending[id] ?? _start(id, request);
+  }
+
+  Future<Uint8List> _start(String id, FeedRequest request) async {
+    final download = _download(id, request);
+    _pending[id] = download;
+    try {
+      final bytes = await download;
+      // A late completion must not populate a new viewer's cache.
+      if (_pending[id] == download && bytes.length <= _maxBytes) {
+        _images[id] = bytes;
+        _bytes += bytes.length;
+        while (_bytes > _maxBytes || _images.length > 128) {
+          remove(_images.keys.first);
+        }
+      }
+      return bytes;
+    } finally {
+      if (_pending[id] == download) _pending.remove(id);
+    }
+  }
+
+  Future<Uint8List> _download(String id, FeedRequest request) async {
+    final result = await request('feed.photo', {'id': id}) as Map;
+    return base64Decode(result['photo'] as String);
+  }
+}
+
 class _ShadeFeedState extends State<ShadeFeed>
     with SingleTickerProviderStateMixin {
+  final _photos = _FeedPhotos();
   late final _profileFade = AnimationController(vsync: this, value: 1);
 
   @override
   void dispose() {
+    _photos.clear();
     _profileFade.dispose();
     super.dispose();
   }
@@ -99,7 +154,15 @@ class _ShadeFeedState extends State<ShadeFeed>
             duration: duration, curve: Curves.easeOutCubic);
       }
     }
-    if (oldWidget.media != widget.media) {
+    final changedAccount =
+        oldWidget.viewer != widget.viewer || oldWidget.author != widget.author;
+    if (changedAccount) {
+      _photos.clear();
+      _authorHandle = null;
+      _aliases = const [];
+      _following = false;
+    }
+    if (changedAccount || oldWidget.media != widget.media) {
       _posts.clear();
       _next = null;
       _load();
@@ -197,6 +260,7 @@ class _ShadeFeedState extends State<ShadeFeed>
         final index = _posts.indexWhere((item) => item['id'] == id);
         if (index < 0) return;
         if (delete) {
+          _photos.remove(id);
           _posts.removeAt(index);
           widget.onPostsChanged?.call();
         } else {
@@ -294,7 +358,12 @@ class _ShadeFeedState extends State<ShadeFeed>
                 padding: const EdgeInsets.all(2),
                 child: index + column < _posts.length
                     ? _MediaTile(
-                        key: ValueKey(_posts[index + column]['id']),
+                        key: ValueKey((
+                          widget.viewer,
+                          widget.author,
+                          _posts[index + column]['id']
+                        )),
+                        photos: _photos,
                         post: _posts[index + column],
                         request: widget.request)
                     : const SizedBox.shrink(),
@@ -303,7 +372,8 @@ class _ShadeFeedState extends State<ShadeFeed>
       else
         for (final post in _posts)
           _PostCard(
-            key: ValueKey(post['id']),
+            key: ValueKey((widget.viewer, widget.author, post['id'])),
+            photos: _photos,
             post: post,
             avatar: _avatar(post['author'] as String, 36),
             request: widget.request,
@@ -431,7 +501,12 @@ class _ProfileFeedWidth extends StatelessWidget {
 }
 
 class _MediaTile extends StatefulWidget {
-  const _MediaTile({super.key, required this.post, required this.request});
+  const _MediaTile(
+      {super.key,
+      required this.photos,
+      required this.post,
+      required this.request});
+  final _FeedPhotos photos;
   final Map<String, dynamic> post;
   final FeedRequest request;
 
@@ -442,11 +517,8 @@ class _MediaTile extends StatefulWidget {
 class _MediaTileState extends State<_MediaTile> {
   late Future<Uint8List> _photo = _loadPhoto();
 
-  Future<Uint8List> _loadPhoto() async {
-    final result =
-        await widget.request('feed.photo', {'id': widget.post['id']}) as Map;
-    return base64Decode(result['photo'] as String);
-  }
+  Future<Uint8List> _loadPhoto() =>
+      widget.photos.load(widget.post['id'] as String, widget.request);
 
   @override
   Widget build(BuildContext context) {
@@ -488,7 +560,9 @@ class _MediaTileState extends State<_MediaTile> {
               return IconButton(
                   tooltip: 'Загрузить фото снова',
                   icon: const Icon(Icons.refresh_rounded),
-                  onPressed: () => setState(() => _photo = _loadPhoto()));
+                  onPressed: () => setState(() {
+                        _photo = _loadPhoto();
+                      }));
             }
             if (bytes == null)
               return const ColoredBox(color: Color(0xff171719));
@@ -519,8 +593,10 @@ class _MediaTileState extends State<_MediaTile> {
 }
 
 class _PostCard extends StatefulWidget {
+  final _FeedPhotos photos;
   const _PostCard(
       {super.key,
+      required this.photos,
       required this.post,
       required this.request,
       required this.avatar,
@@ -547,11 +623,8 @@ class _PostCardState extends State<_PostCard> {
     if (widget.post['hasPhoto'] == true) _photo = _loadPhoto();
   }
 
-  Future<Uint8List> _loadPhoto() async {
-    final result =
-        await widget.request('feed.photo', {'id': widget.post['id']}) as Map;
-    return base64Decode(result['photo'] as String);
-  }
+  Future<Uint8List> _loadPhoto() =>
+      widget.photos.load(widget.post['id'] as String, widget.request);
 
   @override
   Widget build(BuildContext context) {
@@ -605,8 +678,9 @@ class _PostCardState extends State<_PostCard> {
                           builder: (context, snapshot) {
                             if (snapshot.hasError) {
                               return TextButton(
-                                  onPressed: () =>
-                                      setState(() => _photo = _loadPhoto()),
+                                  onPressed: () => setState(() {
+                                        _photo = _loadPhoto();
+                                      }),
                                   child: const Text('Повторить загрузку фото'));
                             }
                             final photo = snapshot.data;

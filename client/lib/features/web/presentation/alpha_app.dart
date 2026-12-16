@@ -337,6 +337,7 @@ class _ShellState extends State<_Shell> {
                     excluding: !wide && peer != null,
                     child: _Chats(
                       controller: c,
+                      visible: _tab == _chats && !overlay && (wide || peer == null),
                       keyboardOpen: keyboardOpen,
                       newChat: () => setState(() => _newChat = true),
                     ),
@@ -438,11 +439,13 @@ class _Chats extends StatefulWidget {
     required this.controller,
     required this.newChat,
     required this.keyboardOpen,
+    required this.visible,
   });
 
   final AlphaController controller;
   final VoidCallback newChat;
   final bool keyboardOpen;
+  final bool visible;
 
   @override
   State<_Chats> createState() => _ChatsState();
@@ -587,7 +590,9 @@ class _ChatsState extends State<_Chats> {
                         time: (latest?['createdAt'] as num?)?.toInt(),
                         mediaMime: mime,
                         thumbnailKey: hasPhoto ? (c.account, ref) : null,
-                        loadThumbnail: hasPhoto ? () async {
+                        // The offstage list keeps its scroll position, but
+                        // must not request full photo bytes from the bridge.
+                        loadThumbnail: hasPhoto && widget.visible ? () async {
                           final data = media!['data'] ??
                               await c.dispatch('message.photo', {'ref': ref});
                           return data is String ? base64Decode(data) : null;
@@ -861,28 +866,14 @@ class _ConversationState extends State<_Conversation>
   void _toLatest() {
     if (!scroll.hasClients) return;
     if (unseen != 0) setState(() => unseen = 0);
-    scroll.animateTo(0,
-        duration: ShadeMotion.duration(context, 180), curve: Curves.easeOut);
-    _followBottom();
-  }
-
-  // Lazy items keep growing maxScrollExtent while the animation runs, and a
-  // TickerFuture does not complete on natural end, so follow by frames: keep
-  // the bottom in sight until the position actually stops moving.
-  void _followBottom([int frames = 40]) {
-    if (!mounted || !scroll.hasClients || frames <= 0) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !scroll.hasClients) return;
-      final position = scroll.position;
-      if (position.pixels > 1) {
-        if (!position.isScrollingNotifier.value) {
-          position.animateTo(0,
-              duration: ShadeMotion.duration(context, 180),
-              curve: Curves.easeOut);
-        }
-        _followBottom(frames - 1);
-      }
-    });
+    // In a reversed list the destination stays at zero even as more rows
+    // are laid out. Do not restart an animation cancelled by a new drag.
+    final duration = ShadeMotion.duration(context, 180);
+    if (duration == Duration.zero) {
+      scroll.jumpTo(0);
+    } else {
+      scroll.animateTo(0, duration: duration, curve: Curves.easeOut);
+    }
   }
 
   @override
@@ -942,10 +933,7 @@ class _ConversationState extends State<_Conversation>
           restored = true;
           _trackBottom();
         } else if (added.isNotEmpty && atBottom) {
-          // Reversed list: the latest message lives at offset 0.
-          scroll.animateTo(0,
-              duration: ShadeMotion.duration(context, 180),
-              curve: Curves.easeOut);
+          _toLatest();
         }
         if (widget.visible && atBottom && items.isNotEmpty) {
           c.act('read', {'account': peer, 'until': items.last['createdAt']});
@@ -1027,14 +1015,19 @@ class _ConversationState extends State<_Conversation>
                   child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 840),
                       child: items.isEmpty
-                          ? ShadeEmptyState(
-                              icon: Icons.lock_outline_rounded,
-                              title: c.pinned(peer)
-                                  ? 'Только между вами'
-                                  : 'Сверьте отпечаток ключа',
-                              description: c.pinned(peer)
-                                  ? 'Сообщения шифруются на устройстве.\nНачните с простого «Привет».'
-                                  : 'Сравните отпечатки через доверенный канал,\nчтобы начать безопасную переписку.')
+                          ? Center(
+                              child: SingleChildScrollView(
+                                child: ShadeEmptyState(
+                                  icon: Icons.lock_outline_rounded,
+                                  title: c.pinned(peer)
+                                      ? 'Только между вами'
+                                      : 'Сверьте отпечаток ключа',
+                                  description: c.pinned(peer)
+                                      ? 'Сообщения шифруются на устройстве.\nНачните с простого «Привет».'
+                                      : 'Сравните отпечатки через доверенный канал,\nчтобы начать безопасную переписку.',
+                                ),
+                              ),
+                            )
                           : Stack(children: [
                               ListView.builder(
                                   controller: scroll,
