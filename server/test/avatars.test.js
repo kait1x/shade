@@ -4,7 +4,16 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const sharp = require('sharp');
 const {installStickers} = require('../stickers');
-const {normalizeAvatar} = require('../avatars');
+const {normalizeAvatar,avatarFields,avatarOwner} = require('../avatars');
+
+test('only known avatar frames are projected from old or migrated profile records', () => {
+  const user={publicKey:'test-owner'};
+  const read=avatarFrame=>avatarFields({avatarOwner:avatarOwner(user),avatarFrame},user,'alice').frame;
+  for(const frame of ['none','minimal','silver','graphite','mercuryFang','lockCircuit','spectralOrbit','razorRelay']) {
+    assert.equal(read(frame),frame);
+  }
+  for(const frame of [undefined,null,'liquidChrome','bubblegum','cyberNoir','silver ',['razorRelay']]) assert.equal(read(frame),'none');
+});
 
 const photo = async () => (await sharp({create:{width:900,height:600,channels:3,background:'#69746c'}})
   .jpeg().withMetadata({exif:{IFD0:{Artist:'private-test-author'},IFD3:{GPSLatitudeRef:'N'}}}).toBuffer()).toString('base64');
@@ -65,7 +74,9 @@ test('authenticated profile routes preserve frames/photos, reject conflicts, sur
   const uploaded=result.data.image;
   assert.equal((await request('/user/alice/avatar',null,'bob')).data.image,uploaded);
   assert.equal((await request('/user/bob/avatar')).data.image,null);
-  assert.equal((await request('/profile/avatar',{frame:'neon',revision:2})).status,400);
+  for(const frame of ['neon','liquidChrome','bubblegum','cyberNoir']) {
+    assert.equal((await request('/profile/avatar',{frame,revision:2})).status,400);
+  }
   assert.equal((await request('/profile/avatar',{frame:'none',revision:2,username:'bob'})).status,400);
   const races=await Promise.all(['graphite','none'].map(frame=>request('/profile/avatar',{frame,revision:2})));
   assert.deepEqual(races.map(r=>r.status).sort(),[200,409]);
@@ -91,6 +102,13 @@ test('authenticated profile routes preserve frames/photos, reject conflicts, sur
   assert.equal(result.data.frame,'none');
   result=await request('/profile/avatar',{frame:'graphite',revision:5});
   assert.equal(result.data.image,null,'changing a frame cannot resurrect the previous account photo');
+  for(const frame of ['mercuryFang','lockCircuit','spectralOrbit','razorRelay']) {
+    result=await request('/profile/avatar',{frame,revision:result.data.revision});
+    assert.equal(result.status,200);
+    assert.equal(result.data.frame,frame);
+  }
+  request=await start(persisted);
+  assert.equal((await request('/user/alice/avatar',null,'bob')).data.frame,'razorRelay');
 });
 
 test('small avatar requests assemble atomically, retry safely and keep user boundaries', async t => {
@@ -135,4 +153,21 @@ test('small avatar requests assemble atomically, retry safely and keep user boun
   const one={uploadId:'retry-disk-123456789',total:tiny.length,frame:'minimal',revision:2,offset:0,chunk:tiny};
   fail=true;assert.equal((await request(one)).status,503);assert.equal(stored.get('chunk_owner').avatarRevision,2);
   fail=false;assert.equal((await request(one)).data.profile.revision,3);assert.equal(events,3);
+  // The added cases use a fresh account's write quota, not a bypass of
+  // the existing per-account 20/minute limit.
+  const secondOwner={user:'chunk_peer'};
+  for(const frame of ['razorrelay','liquidChrome','bubblegum','cyberNoir']) {
+    assert.equal((await request({...one,revision:0,frame},secondOwner)).status,400);
+  }
+  assert.equal(stored.has('chunk_peer'),false);
+  let revision=0;
+  for(const frame of ['mercuryFang','lockCircuit','spectralOrbit','razorRelay']) {
+    const upload={...one,uploadId:'frame-upload-'+frame,frame,revision};
+    const result=await request(upload,secondOwner);
+    assert.equal(result.status,200);
+    assert.equal(result.data.profile.frame,frame);
+    revision++;
+    assert.equal((await request(upload,secondOwner)).data.profile.revision,revision);
+    assert.equal(stored.get('chunk_peer').avatarFrame,frame);
+  }
 });

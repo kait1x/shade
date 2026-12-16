@@ -249,35 +249,22 @@ Future<String?> _editText(
               ]));
 }
 
-Future<void> editV2ProfileName(BuildContext context, WidgetRef ref,
-    V2Social social, String account, String current) async {
-  final value = await _editText(context, 'Отображаемое имя', current, 64);
-  if (value == null || value.isEmpty || !context.mounted) return;
-  try {
-    await social.name(value);
-    if (context.mounted) ref.invalidate(publicProfileProvider(account));
-  } catch (_) {
-    if (context.mounted)
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Не удалось сохранить имя')));
-  }
-}
-
 Future<void> editV2ProfileAvatar(BuildContext context, WidgetRef ref,
-    V2Social social, String account, PublicProfile? profile) async {
+    V2Social social, String account, PublicProfile profile) async {
+  bool currentSession() =>
+      ref.context.mounted && identical(ref.read(v2SocialProvider), social);
   final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
     builder: (_) => AlphaAvatarEditor(
-      initialName: profile?.name.isNotEmpty == true ? profile!.name : account,
-      initialImage: profile?.image,
-      initialFrame: profile?.frame ?? AvatarFrame.none,
+      initialName: profile.name.isNotEmpty ? profile.name : account,
+      initialImage: profile.image,
+      initialFrame: profile.frame,
       save: ({required frame, required replaceImage, image}) async {
-        final revision =
-            profile?.revision ?? (await social.profile(account)).revision;
-        await social.avatar(revision, frame, replaceImage, image);
+        if (!currentSession()) throw StateError('Profile changed');
+        await social.avatar(profile.revision, frame, replaceImage, image);
       },
     ),
   ));
-  if (changed == true && context.mounted) {
+  if (changed == true && currentSession()) {
     ref.invalidate(publicProfileProvider(account));
   }
 }

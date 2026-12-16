@@ -174,6 +174,55 @@ code { font:13px/1.7 ui-monospace,monospace; }
   @keyframes shade-step { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
 }
 
+/* Only the Google welcome step uses the native ShadeWelcomeLayout geometry.
+   Enrollment, lock, install guide and recovery keep their own layout. */
+.onboard:has(#google-sign-in) {
+  max-width:468px;
+  padding-block:calc(20px + env(safe-area-inset-top)) calc(28px + env(safe-area-inset-bottom));
+}
+.onboard-inner:has(#google-sign-in) { margin:0; }
+.onboard:has(#google-sign-in) .brand { margin-bottom:auto; }
+.onboard:has(#google-sign-in) .medallion {
+  margin:16px auto 14px; flex:none; border-color:var(--border);
+  background:linear-gradient(135deg,var(--surface-elevated),var(--surface));
+}
+.onboard:has(#google-sign-in) .medallion .ghost { width:100% !important; height:100% !important; }
+.onboard:has(#google-sign-in) .subtitle { line-height:1.5; }
+.onboard:has(#google-sign-in) .onboard-card { margin-top:20px; border-radius:20px; }
+.onboard:has(#google-sign-in) .btn + .btn { margin-top:10px; }
+.onboard:has(#google-sign-in) .fineprint { margin-top:auto; padding-top:14px; }
+.onboard:has(#google-sign-in) .expain { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:0 16px; }
+.onboard:has(#google-sign-in) .expain summary { min-height:48px; font-size:12px; color:var(--text-2); }
+.onboard:has(#google-sign-in) .expain-body { margin:0 0 16px; }
+:root[data-shade-appearance="light"] .onboard:has(#google-sign-in) .ghost svg { filter:invert(1); }
+:root[data-shade-appearance="light"] #google-sign-in { border-color:var(--border); }
+@media (max-width:399px) {
+  .onboard:has(#google-sign-in) h1 { font-size:32px; }
+}
+@media (max-width:359px) {
+  .onboard:has(#google-sign-in) h1 { font-size:27px; }
+}
+@media (max-height:739px) {
+  .onboard:has(#google-sign-in) {
+    padding-block:calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-bottom));
+  }
+  .onboard:has(#google-sign-in) .medallion { margin:4px auto 6px; }
+  .onboard:has(#google-sign-in) .subtitle { margin-top:4px; }
+  .onboard:has(#google-sign-in) .onboard-card { margin-top:8px; padding:16px; }
+  .onboard:has(#google-sign-in) .fineprint { padding-top:6px; }
+  .onboard:has(#google-sign-in) .expain { margin-top:8px; }
+}
+@media (max-height:739px) and (max-width:359px) {
+  .onboard:has(#google-sign-in) .medallion { width:72px; height:72px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .onboard:has(#google-sign-in) .medallion { animation:shade-welcome-mark .36s cubic-bezier(.215,.61,.355,1); }
+  @keyframes shade-welcome-mark { from { transform:rotate(-8deg) scale(.86); } to { transform:none; } }
+}
+@media (prefers-reduced-motion:reduce) {
+  #google-sign-in .spin { animation:none; border-color:currentColor; border-right-color:transparent; }
+}
+
 .flutter-ready { overflow: hidden; position: fixed; width: 100%; height: 100%; }
 .flutter-ready #root { position: fixed; top: var(--shade-top, 0px); left: 0; width: 100%; height: var(--shade-height, 100dvh); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .flutter-host { position: relative; width: 100%; height: 100%; }

@@ -128,29 +128,55 @@ class AvatarFrameDecoration extends StatelessWidget {
       required this.frame,
       required this.size,
       required this.child});
+  static double _classicStroke(AvatarFrame frame, double size) =>
+      switch (frame) {
+        AvatarFrame.minimal => math.max(1.0, size * .012),
+        AvatarFrame.silver => math.max(1.5, size * .027),
+        AvatarFrame.graphite => math.max(1.5, size * .03),
+        _ => 0.0,
+      };
+
   static double inset(AvatarFrame frame, double size) {
-    final width = switch (frame) {
-      AvatarFrame.none => 0.0,
-      AvatarFrame.minimal => math.max(1.0, size * .012),
-      AvatarFrame.silver => math.max(1.5, size * .027),
-      AvatarFrame.graphite => math.max(1.5, size * .03)
-    };
+    if (frame.isChrome) return size * _chromeInset(frame);
+    final width = _classicStroke(frame, size);
     return width == 0 ? 0 : width + size * .018;
   }
 
+  static double _chromeInset(AvatarFrame frame) => switch (frame) {
+        AvatarFrame.mercuryFang => (1 - 458 / 578) / 2,
+        AvatarFrame.lockCircuit => (1 - 463 / 614) / 2,
+        AvatarFrame.spectralOrbit => (1 - 476 / 580) / 2,
+        AvatarFrame.razorRelay => (1 - 475 / 598) / 2,
+        _ => 0,
+      };
+
   @override
   Widget build(BuildContext context) {
-    final width = switch (frame) {
-      AvatarFrame.none => 0.0,
-      AvatarFrame.minimal => math.max(1.0, size * .012),
-      AvatarFrame.silver => math.max(1.5, size * .027),
-      AvatarFrame.graphite => math.max(1.5, size * .03),
-    };
+    if (frame.isChrome) {
+      return Stack(
+        fit: StackFit.passthrough,
+        children: [
+          Padding(padding: EdgeInsets.all(inset(frame, size)), child: child),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Image.asset(
+                'assets/avatar_frames/${frame.name}.webp',
+                fit: BoxFit.fill,
+                excludeFromSemantics: true,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    final width = _classicStroke(frame, size);
     final color = switch (frame) {
-      AvatarFrame.none => Colors.transparent,
       AvatarFrame.minimal => const Color(0xFF53535A),
       AvatarFrame.silver => const Color(0xFFBFC0C5),
       AvatarFrame.graphite => const Color(0xFF3B3C42),
+      _ => Colors.transparent,
     };
 
     return Container(

@@ -144,34 +144,58 @@ export async function saveReadMarks(session, updates) {
   } finally { db.close(); }
 }
 
-async function readDeletions(db) {
+async function readDeletions(db, id) {
   const tx = db.transaction('deletions', 'readonly');
   const req = tx.objectStore('deletions').getAll();
   const done = txDone(tx);
   const result = await new Promise(resolve => { req.onsuccess = () => resolve(req.result || []); });
   await done;
-  return result;
+  // Legacy string keys have no trustworthy owner. Retain their original
+  // protection until expiry; never infer a vault from the message sender.
+  return result.flatMap(({ ref, at }) => {
+    if (typeof ref === 'string') return [{ ref, at }];
+    return Array.isArray(ref) && ref[0] === id ? [{ ref: ref[1], at }] : [];
+  });
+}
+// A media row has a UI-only ref; the relay and outbox use one ref per chunk.
+// Apply the same rule to a live deletion and to a journal replay after reload.
+export function withoutMessages(value, refs) {
+  const removed = new Set(refs);
+  const messages = (value.messages || []).filter(message => {
+    const chunks = message.chunkRefs ?? message.mediaRefs;
+    if (!removed.has(message.ref) && !chunks?.some(r => removed.has(r))) return true;
+    for (const r of chunks ?? []) removed.add(r);
+    return false;
+  });
+  const outbox = (value.outbox || []).filter(m => !removed.has(`${m.from}:${m.deviceId}:${m.id}`));
+  return { ...value, messages, outbox };
 }
 function applyDeletions(value, deletions) {
   if (!value || !deletions.length) return value;
-  const refs = new Set(deletions.map(d => d.ref));
-  return {
-    ...value,
-    messages: (value.messages || []).filter(m => !refs.has(m.ref)),
-    outbox: (value.outbox || []).filter(m => !refs.has(`${m.from}:${m.deviceId}:${m.id}`))
-  };
+  return withoutMessages(value, deletions.map(d => d.ref));
 }
 export async function readState(session) {
   const db = await database();
   let stored, deletions;
   try {
     stored = await readRaw(db, session.id);
-    deletions = await readDeletions(db);
+    deletions = await readDeletions(db, session.id);
   } finally { db.close(); }
   if (!stored) return { revision: 0, value: null };
   const value = await decryptRecord(session, 'state', stored.encrypted);
   const merged = mergeJournalEntries(deletions, readLocalJournal(session.id));
   return { revision: stored.revision, value: applyDeletions(value, merged) };
+}
+// Publish tombstones only once this writer owns the revision. A stale
+// compare-and-swap must not hide another tab's messages via localStorage.
+function journalRemovals(id, removed) {
+  writeLocalJournal(id, mergeJournalEntries(readLocalJournal(id), removed), 0);
+  // Keep the journal dirty for ~3s so a WebKit disk sync lands while the page lives.
+  let tick = 0;
+  const rewarm = setInterval(() => {
+    writeLocalJournal(id, readLocalJournal(id), ++tick);
+    if (tick >= 8) clearInterval(rewarm);
+  }, 400);
 }
 export async function writeState(session, value, revision) {
   const encrypted = await encryptRecord(session, 'state', value);
@@ -189,19 +213,6 @@ export async function writeState(session, value, revision) {
         .filter(m => !nextRefs.has(m.ref))
         .map(m => ({ ref: m.ref, at: Date.now() }));
     }
-    // Synchronous durable journal BEFORE the async IDB commit: even if the
-    // whole IDB batch is lost to a WebKit kill/reload, removals survive.
-    if (removed.length) {
-      writeLocalJournal(session.id, mergeJournalEntries(readLocalJournal(session.id), removed), 0);
-      // StorageTracker's flush window can exceed a single settle; keep the
-      // journal dirty for ~3s so a disk sync lands while the page lives.
-      // Real client reliability mechanism, not a QA wait.
-      let tick = 0;
-      const rewarm = setInterval(() => {
-        writeLocalJournal(session.id, readLocalJournal(session.id), ++tick);
-        if (tick >= 8) clearInterval(rewarm);
-      }, 400);
-    }
     const record = { id: session.id, revision: revision + 1, encrypted };
     const commit = async expectedRevision => {
       const tx = db.transaction(['states', 'deletions'], 'readwrite');
@@ -210,9 +221,14 @@ export async function writeState(session, value, revision) {
       let casConflict = false;
       req.onsuccess = () => {
         if ((req.result?.revision || 0) !== expectedRevision) { casConflict = true; tx.abort(); return; }
+        // Preserve the WebKit journal-before-commit guarantee, but never publish
+        // a rejected tab's deletions (or re-publish them on the second commit).
+        if (expectedRevision === revision && removed.length) journalRemovals(session.id, removed);
         store.put(record);
         const delStore = tx.objectStore('deletions');
-        for (const entry of removed) delStore.put(entry);
+        // The sender and recipient store the same ref in separate vaults.
+        // An array is a valid IndexedDB key under the existing "ref" keyPath.
+        for (const entry of removed) delStore.put({ ref: [session.id, entry.ref], at: entry.at });
         // Prune expired journal entries inside the same atomic commit.
         const all = delStore.getAll();
         all.onsuccess = () => {
@@ -249,39 +265,45 @@ export async function writeState(session, value, revision) {
   } finally { db.close(); }
   return revision + 1;
 }
-// Best-effort durability refresh WITHOUT changing the revision: re-commits the
-// current record and re-warms the deletion journal. Called when the page is
-// hidden/closed (iPhone app switcher, Safari tab close) so a disk flush has the
-// freshest data before a possible kill. No guarantee against abrupt kill inside
-// the platform flush window — see PHYSICAL_DEVICE_TEST_PLAN.md.
+// The comparison and put must share a readwrite transaction. Otherwise a
+// delayed flush can replace another tab's newer history and signed outbox.
+async function recommit(db, id, selectRecord) {
+  const tx = db.transaction('states', 'readwrite');
+  const store = tx.objectStore('states');
+  const current = store.get(id);
+  let written = false;
+  current.onsuccess = () => {
+    const record = selectRecord(current.result);
+    if (!record) return;
+    store.put(record);
+    written = true;
+    if (typeof tx.commit === 'function') tx.commit();
+  };
+  await txDone(tx);
+  if (written) await durabilityFlush(db);
+  return written;
+}
+// Hiding a page is not a state mutation. Reuse the committed ciphertext,
+// never serialize a tab's stale or partially edited copy. No guarantee against
+// abrupt kill inside the platform flush window — see PHYSICAL_DEVICE_TEST_PLAN.md.
 export async function refreshDurability(session, value, revision) {
   if (!session || !value || !Number.isSafeInteger(revision) || revision < 1) return;
-  const encrypted = await encryptRecord(session, 'state', value);
   const db = await database();
   try {
-    const tx = db.transaction('states', 'readwrite');
-    tx.objectStore('states').put({ id: session.id, revision, encrypted });
-    if (typeof tx.commit === 'function') tx.commit();
-    await txDone(tx);
-    await durabilityFlush(db);
+    const written = await recommit(db, session.id, current =>
+      current?.revision === revision ? current : null);
+    if (written) writeLocalJournal(session.id, readLocalJournal(session.id), Date.now());
   } finally { db.close(); }
-  writeLocalJournal(session.id, readLocalJournal(session.id), Date.now());
 }
 function ensureDurable(id, record, expectedRevision) {
   setTimeout(async () => {
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const fresh = await database();
-        let rec;
-        try { rec = await readRaw(fresh, id); } finally { fresh.close(); }
-        if ((rec?.revision || 0) >= expectedRevision) return;
         const db = await database();
         try {
-          const tx = db.transaction('states', 'readwrite');
-          tx.objectStore('states').put(record);
-          if (typeof tx.commit === 'function') tx.commit();
-          await txDone(tx);
-          await durabilityFlush(db);
+          const restored = await recommit(db, id, current =>
+            (current?.revision ?? 0) < expectedRevision ? record : null);
+          if (!restored) return;
         } finally { db.close(); }
         await new Promise(r => setTimeout(r, 1200));
       }

@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import 'package:shade/core/services/device_v2/sync.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 import 'package:shade/core/widgets/avatar_view.dart';
 import 'package:shade/core/widgets/shade_key_identicon.dart';
@@ -68,7 +67,8 @@ class _ProfileBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final account = profile.account;
     final social = ref.watch(v2SocialProvider);
-    final public = ref.watch(publicProfileProvider(account)).valueOrNull;
+    final provider = publicProfileProvider(account);
+    final public = ref.watch(provider).valueOrNull;
     final session = ref.watch(v2PublicSessionProvider).valueOrNull;
     final handle = session?.containsKey('handle') == true
         ? session!['handle'] as String?
@@ -85,6 +85,29 @@ class _ProfileBody extends ConsumerWidget {
     }
     final name =
         public?.name.isNotEmpty == true ? public!.name : handle ?? account;
+    final frame = public?.frame ?? AvatarFrame.none;
+    Widget preview(AvatarFrame selection, double size) => AvatarView(
+          name: name,
+          size: size,
+          image: public?.image,
+          frame: selection,
+        );
+
+    bool currentSession() =>
+        context.mounted && identical(ref.read(v2SocialProvider), social);
+
+    // The editor can stay open across several saves. Wait for any refresh
+    // after a photo/frame change rather than reusing its previous revision.
+    Future<PublicProfile> editableProfile() async {
+      if (!currentSession()) throw StateError('Profile changed');
+      if (ref.read(provider).hasError) ref.invalidate(provider);
+      final latest = await ref.read(provider.future);
+      if (latest == null || !currentSession()) {
+        throw StateError('Profile changed');
+      }
+      return latest;
+    }
+
     return SafeArea(
       bottom: false,
       child: ShadeSocialProfile(
@@ -96,16 +119,31 @@ class _ProfileBody extends ConsumerWidget {
         aliases: (session?['aliases'] as List?)?.cast<String>() ??
             public?.aliases ??
             const [],
-        avatar: AvatarView(
-          name: name,
-          size: 68,
-          image: public?.image,
-          frame: public?.frame ?? AvatarFrame.none,
-        ),
-        editName: (editor) =>
-            editV2ProfileName(editor, ref, social, account, public?.name ?? ''),
-        editAvatar: (editor) =>
-            editV2ProfileAvatar(editor, ref, social, account, public),
+        avatar: preview(frame, 68),
+        editableName: public?.name ?? '',
+        saveName: (value) async {
+          if (!currentSession()) throw StateError('Profile changed');
+          await social.name(value.trim());
+          if (currentSession()) ref.invalidate(provider);
+        },
+        currentFrame: frame,
+        framePreview: preview,
+        saveFrame: (selection) async {
+          final latest = await editableProfile();
+          try {
+            // Omitting image preserves both custom and original photos.
+            await social.avatar(latest.revision, selection, false, null);
+          } finally {
+            // Refresh on conflicts too. Never silently replay a stale edit.
+            if (currentSession()) ref.invalidate(provider);
+          }
+        },
+        editAvatar: (editor) async {
+          final latest = await editableProfile();
+          if (editor.mounted) {
+            await editV2ProfileAvatar(editor, ref, social, account, latest);
+          }
+        },
         settings: () => context.push('/settings'),
         request: social.feed,
         bottomPadding: 92,
@@ -117,13 +155,21 @@ class _ProfileBody extends ConsumerWidget {
 }
 
 class V2AccountDetails extends ConsumerWidget {
-  const V2AccountDetails({super.key, required this.profile});
+  const V2AccountDetails({
+    super.key,
+    required this.profile,
+    this.devices,
+    this.recovery,
+    this.notifications,
+  });
   final V2ProfileView profile;
+  final Widget? devices, recovery, notifications;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final push = ref.watch(androidPushProvider);
     final email = ref.watch(v2EmailProvider).asData?.value;
+    final session = ref.watch(v2PublicSessionProvider).asData?.value;
     final fingerprint = profile.genesisDigest;
     final bytes = [
       for (final pair in RegExp(r'[0-9a-fA-F]{2}').allMatches(fingerprint))
@@ -137,52 +183,28 @@ class V2AccountDetails extends ConsumerWidget {
     final lease = DateTime.fromMillisecondsSinceEpoch(profile.leaseExpiresAt);
     final localizations = MaterialLocalizations.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const SizedBox(height: 20),
-      const ShadeProfileSection('Информация об аккаунте'),
-      const SizedBox(height: 8),
-      ShadeProfileCard(children: [
-        if (email != null && email.isNotEmpty)
-          ListTile(
-              leading: const Icon(Icons.mail_outline),
-              title: Text(email),
-              subtitle: const Text('Google-аккаунт')),
-        ListTile(
-          leading: const Icon(Icons.phone_android_rounded),
-          title: const Text('Это устройство'),
-          subtitle: Text(profile.sessionId == 'primary'
-              ? 'Основное устройство'
-              : 'Подключено к аккаунту'),
-        ),
-      ]),
-      const SizedBox(height: 22),
-      const ShadeProfileSection('Безопасность'),
-      const SizedBox(height: 10),
-      Material(
-        color: context.shadeColor(ShadeColors.surfaceCard),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: context.shadeColor(ShadeColors.greyBorder)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: ListTile(
-          contentPadding: const EdgeInsets.all(14),
-          leading: bytes.isEmpty
+      ShadeAccountInfo(
+        handle: session?.containsKey('handle') == true
+            ? session!['handle'] as String?
+            : profile.account,
+        aliases: (session?['aliases'] as List?)?.cast<String>() ?? const [],
+        email: email,
+        deviceDescription: profile.sessionId == 'primary'
+            ? 'Основное устройство'
+            : 'Подключено к аккаунту',
+      ),
+      ShadeSettingsGroup('Ключ шифрования', children: [
+        ShadeSecurityTile(
+          icon: bytes.isEmpty
               ? const Icon(Icons.shield_outlined)
-              : ShadeKeyIdenticon(bytes: bytes, size: 48),
-          title: const Text('Код безопасности',
-              style: TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text(preview.isEmpty ? 'Посмотреть код' : '$preview…',
-              style: TextStyle(
-                  color: context.shadeColor(ShadeColors.textSecondary),
-                  letterSpacing: .6)),
-          trailing: const Icon(Icons.chevron_right_rounded),
+              : ShadeKeyIdenticon(bytes: bytes, size: 44),
+          preview: preview.isEmpty ? 'Посмотреть код' : '$preview…',
           onTap: () => _showKey(context),
         ),
-      ),
-      const SizedBox(height: 20),
-      const ShadeProfileSection('Устройства и доступ'),
-      const SizedBox(height: 8),
-      ShadeProfileCard(children: [
+        if (recovery != null) recovery!,
+      ]),
+      ShadeSettingsGroup('ПОДКЛЮЧЁННЫЕ УСТРОЙСТВА', children: [
+        if (devices != null) devices!,
         ExpansionTile(
           title: const Text('Сведения об устройствах'),
           leading: const Icon(Icons.info_outline_rounded),
@@ -203,6 +225,10 @@ class V2AccountDetails extends ConsumerWidget {
           ],
         ),
       ]),
+      if (notifications != null) ...[
+        const SizedBox(height: 20),
+        ShadeProfileCard(children: [notifications!]),
+      ],
       const SizedBox(height: 16),
       TextButton(
           onPressed: () async {
@@ -239,6 +265,7 @@ class V2AccountDetails extends ConsumerWidget {
   Future<void> _showKey(BuildContext context) async {
     await showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: ShadeMotion.sheet(context),
       showDragHandle: true,
       isScrollControlled: true,
       useSafeArea: true,

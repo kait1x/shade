@@ -218,6 +218,25 @@ class FakeSync implements V2SyncService {
   }
 }
 
+class _DraftNavigation extends StatelessWidget {
+  const _DraftNavigation();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Column(
+          children: [
+            for (final peer in ['bob', 'clara'])
+              TextButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => V2ChatScreen(peer: peer)),
+                ),
+                child: Text('Open $peer'),
+              ),
+          ],
+        ),
+      );
+}
+
 Widget _wrap(FakeSync sync, Widget home) => ProviderScope(
     overrides: [v2SyncProvider.overrideWithValue(sync)],
     child: MaterialApp(theme: buildShadeTheme(), home: home));
@@ -324,7 +343,204 @@ class _ReadySession extends V2SessionNotifier {
 }
 
 void main() {
+  testWidgets('Android restores a separate draft after popping each chat',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final sync = FakeSync();
+    addTearDown(sync.dispose);
+    await tester.pumpWidget(_wrap(sync, const _DraftNavigation()));
+    final field = find.byKey(const Key('message-field'));
+    Future<void> open(String peer) async {
+      await tester.tap(find.text('Open $peer'));
+      await tester.pumpAndSettle();
+    }
+
+    String draft() => tester.widget<EditableText>(
+        find.descendant(of: field, matching: find.byType(EditableText)))
+        .controller.text;
+    await open('bob');
+    await tester.enterText(field, 'Для Боба');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await open('clara');
+    expect(draft(), isEmpty);
+    await tester.enterText(field, 'Для Клары');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await open('bob');
+    expect(draft(), 'Для Боба');
+    await tester.tap(find.byKey(const Key('send-message')));
+    await tester.pumpAndSettle();
+    expect(sync.sent, ['Для Боба']);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await open('bob');
+    expect(draft(), isEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await open('clara');
+    expect(draft(), 'Для Клары');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  testWidgets(
+      'Android conversation search jumps both ways and restores the chat',
+      (tester) async {
+    final view = tester.view;
+    view.devicePixelRatio = 1;
+    view.physicalSize = const Size(360, 640);
+    addTearDown(view.resetDevicePixelRatio);
+    addTearDown(view.resetPhysicalSize);
+    addTearDown(view.resetViewInsets);
+    final sync = FakeSync();
+    addTearDown(sync.dispose);
+    final history = List.generate(600, (i) {
+      final mine = i.isEven;
+      return V2MessageView(
+        ref: 'id:$i',
+        peer: 'bob',
+        mine: mine,
+        createdAt: 1700000000000 + i * 3600000,
+        text: i == 7 || i == 284
+            ? 'Маяк $i'
+            : 'Строка $i\n${'абзац ' * (i % 16)}',
+        status: mine ? 'sent' : 'received',
+      );
+    });
+    sync.conversations['bob'] = history;
+    await tester.pumpWidget(_wrap(sync, const _DraftNavigation()));
+    await tester.tap(find.text('Open bob'));
+    await tester.pumpAndSettle();
+    final composer = find.byKey(const Key('message-field'));
+    final normal = find.byKey(const PageStorageKey('v2-messages-bob'));
+    final controller = tester.widget<ListView>(normal).controller!;
+    controller.jumpTo(450);
+    await tester.pumpAndSettle();
+    final latest = find.byKey(const Key('jump-to-latest'));
+    expect(latest, findsOneWidget);
+    await tester.enterText(composer, 'Черновик');
+    await tester.pumpAndSettle();
+    final reads = sync.readRefs.toList();
+    final typing = sync.typingSent.toList();
+    final offset = controller.offset;
+
+    await tester.tap(find.byTooltip('Поиск в переписке'));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const Key('conversation-search-field'));
+    view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.enterText(field, 'маяк');
+    await tester.pumpAndSettle();
+    final hit = find.byKey(const ValueKey('conversation-search-hit'));
+    final results = find.byKey(const ValueKey('conversation-search-history'));
+    void expectSelected(String text) {
+      final target = find.descendant(of: hit, matching: find.text(text));
+      expect(target, findsOneWidget);
+      final y = tester.getCenter(target).dy;
+      expect(y, greaterThan(tester.getTopLeft(results).dy));
+      expect(y, lessThan(tester.getBottomLeft(results).dy));
+      expect(normal, findsNothing);
+      expect(latest, findsNothing);
+      expect(composer, findsNothing);
+      expect(find.byKey(const Key('message-field'), skipOffstage: false),
+          findsOneWidget);
+      expect(controller.offset, offset);
+    }
+
+    expect(find.text('1 из 2'), findsOneWidget);
+    expectSelected('Маяк 284');
+    await tester.tap(find.byTooltip('Старее'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 из 2'), findsOneWidget);
+    expectSelected('Маяк 7');
+    await tester.tap(find.byTooltip('Новее'));
+    await tester.pumpAndSettle();
+    expectSelected('Маяк 284');
+    expect(sync.readRefs, reads);
+    expect(sync.typingSent, typing);
+    expect(sync.sent, isEmpty);
+    expect(sync.syncCalls, 0);
+
+    // An outgoing message from another device must not scroll the hidden list.
+    sync.conversations['bob'] = [
+      ...history,
+      const V2MessageView(
+          ref: 'other',
+          peer: 'bob',
+          mine: true,
+          createdAt: 1710000000000,
+          text: 'Новое',
+          status: 'sent'),
+    ];
+    sync.emit();
+    await tester.pumpAndSettle();
+    expectSelected('Маяк 284');
+    view.resetViewInsets();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect(hit, findsNothing);
+    expect(normal, findsOneWidget);
+    expect(controller.offset, offset);
+    expect(find.text('Черновик'), findsOneWidget);
+    await tester.tap(latest);
+    await tester.pumpAndSettle();
+    expect(controller.offset, 0);
+    expect(find.text('Новое'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Open bob'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Android conversation search excludes non-text and revoked data',
+      (tester) async {
+    final sync = FakeSync();
+    addTearDown(sync.dispose);
+    V2MessageView row(String ref,
+            {String text = 'Геопозиция',
+            String status = 'received',
+            String? mime,
+            bool image = false,
+            bool pending = false}) =>
+        V2MessageView(
+            ref: ref,
+            peer: 'bob',
+            mine: false,
+            createdAt: 1700000000000,
+            text: text,
+            status: status,
+            mediaMime: mime,
+            isImage: image,
+            mediaPending: pending);
+    sync.conversations['bob'] = [
+      row('revoked', status: 'retracted'),
+      row('image', image: true),
+      row('pending', pending: true),
+      row('voice', mime: 'audio/mp4'),
+      row('location', text: '📍 Геопозиция\n12.34567, 45.67890'),
+      row('ordinary', text: 'Геопозиция в тексте'),
+    ];
+    await tester.pumpWidget(_wrap(sync, const V2ChatScreen(peer: 'bob')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Поиск в переписке'));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const Key('conversation-search-field'));
+    await tester.enterText(field, 'геопозиция');
+    await tester.pumpAndSettle();
+    expect(find.text('1 из 1'), findsOneWidget);
+    final hit = find.byKey(const ValueKey('conversation-search-hit'));
+    expect(find.descendant(of: hit, matching: find.text('Геопозиция в тексте')),
+        findsOneWidget);
+    await sync.retract('ordinary');
+    await tester.pumpAndSettle();
+    expect(hit, findsNothing);
+    expect(find.text('Ничего не найдено'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть поиск'));
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('нижние вкладки сохраняют поиск, открывают профиль и настройки',
       (tester) async {
     final sync = FakeSync();
@@ -343,7 +559,7 @@ void main() {
       of: find.byType(ShadeTabDock),
       matching: find.text(label),
     );
-    expect(tester.getBottomLeft(find.byType(FloatingActionButton)).dy,
+    expect(tester.getBottomLeft(find.byKey(const ValueKey('v2-compose'))).dy,
         lessThanOrEqualTo(tester.getTopLeft(find.byType(ShadeTabDock)).dy));
     final search = find.byKey(const Key('v2-chat-search'));
     await tester.enterText(search, 'избранное');
@@ -421,6 +637,11 @@ void main() {
     final scroll = find.byKey(const PageStorageKey('v2-chats-scroll'));
     final dock = find.byType(ShadeTabDock);
     expect(tester.getSize(button), const Size(48, 48));
+    expect(find.descendant(
+        of: find.byType(SliverAppBar), matching: button), findsOneWidget);
+    expect(tester.getBottomLeft(button).dy,
+        lessThan(tester.getTopLeft(find.byKey(const Key('v2-chat-search'))).dy));
+    final initialButton = tester.getRect(button);
     expect(tester.getBottomLeft(scroll).dy,
         greaterThan(tester.getTopLeft(find.byType(ShadeTabDock)).dy));
     expect(tester.getBottomLeft(button).dy, lessThan(tester.getCenter(scroll).dy));
@@ -445,7 +666,7 @@ void main() {
 
     await tester.drag(scroll, const Offset(0, -250));
     await tester.pumpAndSettle();
-    expect(tester.getSize(button), const Size(48, 48));
+    expect(tester.getRect(button), initialButton);
     final bottomPeer =
         find.byKey(const ValueKey('long_display_name_for_chat_row_95'));
     await tester.scrollUntilVisible(bottomPeer, 430,
@@ -523,10 +744,11 @@ void main() {
     await tester.tap(find.byTooltip('Очистить поиск'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(search).controller?.text, isEmpty);
-    final compose = find.byKey(const ValueKey('v2-compose'));
+    final compose = find.byTooltip('Новый чат');
+    expect(compose.hitTestable(), findsOneWidget);
     await tester.tap(compose);
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byKey(const Key('new-chat-account')), findsOneWidget);
   });
 
   testWidgets('sync updates leave unchanged chat row contents mounted',

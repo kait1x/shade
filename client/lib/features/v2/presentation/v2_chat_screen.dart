@@ -19,6 +19,7 @@ import 'package:shade/core/widgets/shade_motion.dart';
 import 'package:shade/core/widgets/shade_ui.dart';
 import 'package:shade/features/chats/presentation/widgets/message_bubble.dart';
 import 'package:shade/features/chats/presentation/widgets/message_input.dart';
+import 'package:shade/features/chats/presentation/widgets/shade_chat_search.dart';
 import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 
 import 'package:shade/features/chats/presentation/widgets/chat_message_menu.dart';
@@ -28,6 +29,15 @@ import 'package:shade/features/chats/presentation/widgets/conversation_title.dar
 
 import 'v2_social.dart';
 import 'v2_providers.dart';
+import 'package:shade/core/data/shade_drafts.dart';
+
+final _chatDraftsProvider = Provider<ShadeDrafts>((ref) {
+  // Changing or ending the active sync session drops the plaintext drafts.
+  ref.watch(v2SyncProvider);
+  final drafts = ShadeDrafts();
+  ref.onDispose(drafts.dispose);
+  return drafts;
+});
 
 class V2ChatScreen extends ConsumerStatefulWidget {
   final String peer;
@@ -42,6 +52,45 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
   final _arrivals = <String>{};
   bool _away = false;
   int _unseen = 0;
+  bool _searchOpen = false;
+  String? _searchRef;
+
+  @override
+  void didUpdateWidget(covariant V2ChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.peer != oldWidget.peer) {
+      _searchOpen = false;
+      _searchRef = null;
+    }
+  }
+
+  void _closeSearch() {
+    if (!_searchOpen) return;
+    setState(() {
+      _searchOpen = false;
+      _searchRef = null;
+    });
+  }
+
+  bool _isSearchable(V2MessageView msg) =>
+      msg.peer == widget.peer &&
+      msg.status != 'retracted' &&
+      !msg.isImage &&
+      !msg.mediaPending &&
+      msg.mediaId == null &&
+      msg.mediaMime == null &&
+      msg.imageData == null &&
+      msg.text.isNotEmpty &&
+      chatCoordinates(msg.text) == null;
+
+  // Keep the draft and the reverse list's ScrollPosition alive while hidden.
+  Widget _hideWhile(bool hidden, Widget child) => Offstage(
+        offstage: hidden,
+        child: ExcludeFocus(
+          excluding: hidden,
+          child: TickerMode(enabled: !hidden, child: child),
+        ),
+      );
 
   @override
   void initState() {
@@ -50,6 +99,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
   }
 
   void _onScroll() {
+    if (_searchRef != null) return;
     final away = _scroll.offset > 180;
     if (away != _away || (!away && _unseen != 0)) {
       setState(() {
@@ -66,7 +116,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
   }
 
   void _toLatest() {
-    if (!_scroll.hasClients) return;
+    if (_searchRef != null || !_scroll.hasClients) return;
     if (MediaQuery.disableAnimationsOf(context)) {
       _scroll.jumpTo(0);
     } else {
@@ -88,6 +138,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
     if (!_away) {
       _arrivals.addAll(added.map((m) => m.ref));
     } else if (added.any((m) => m.mine)) {
+      if (_searchRef != null) return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _toLatest();
       });
@@ -107,6 +158,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
     final isSelf = peer == account;
     final profile = ref.watch(publicProfileProvider(peer)).asData?.value;
     ref.listen(v2ConversationProvider(peer), _trackArrivals);
+    ref.listen(v2SyncProvider, (_, __) => _closeSearch());
 
     final subtitle = isSelf
         ? 'Ваши личные заметки'
@@ -114,7 +166,7 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
             ? 'в сети'
             : null;
 
-    return Scaffold(
+    final scaffold = Scaffold(
       backgroundColor: context.shadeColor(ShadeColors.black),
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
@@ -123,7 +175,15 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
         shape: Border(
             bottom: BorderSide(
                 color: context.shadeColor(ShadeColors.greyBorder), width: .5)),
-        leading: const BackButton(),
+        leading: BackButton(onPressed: _searchOpen ? _closeSearch : null),
+        actions: [
+          if (!_searchOpen)
+            IconButton(
+              tooltip: 'Поиск в переписке',
+              icon: const Icon(Icons.search_rounded),
+              onPressed: () => setState(() => _searchOpen = true),
+            ),
+        ],
         leadingWidth: 48,
         titleSpacing: 0,
         title: ConversationTitle(
@@ -140,48 +200,79 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                   : '@$peer',
           status: subtitle,
           onOpenProfile: !isSelf && ref.watch(v2SocialProvider) != null
-              ? () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                      builder: (_) => PeerProfile(peer, fromChat: true)))
+              ? () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => PeerProfile(peer, fromChat: true)))
               : null,
         ),
       ),
       body: Column(children: [
+        if (_searchOpen)
+          ShadeChatSearchBar(
+            revision: state.messages,
+            messages: () => state.messages
+                .where(_isSearchable)
+                .map((m) => ShadeSearchMessage(ref: m.ref, text: m.text)),
+            selectedRef: _searchRef,
+            onSelect: (ref) {
+              if (_searchOpen && _searchRef != ref) {
+                setState(() => _searchRef = ref);
+              }
+            },
+            onClose: _closeSearch,
+          ),
         Expanded(
             child: ShadeConversationBackground(
                 child: _messagesArea(context, state, notifier, account))),
-        if (state.blocked)
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-              child: Text(
-                  'Собеседник ещё не перешёл на v2. Сообщения остаются в подписанной очереди и будут доставлены после перехода.',
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                      fontSize: 12))),
-        if (state.error != null && state.messages.isNotEmpty)
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-              child: Text(
-                  'Не удалось выполнить действие. Проверьте подключение и повторите.',
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                      fontSize: 12))),
-        if (!isSelf && state.peerTyping) const TypingMessage(),
-        if (state.replyTo != null)
-          _replyPreview(context, state, notifier, peer, account),
-        MessageInput(
-            maxLines: MediaQuery.sizeOf(context).height -
-                        MediaQuery.viewInsetsOf(context).bottom <
-                    600
-                ? 3
-                : 5,
-            onSend: notifier.send,
-            onImageSelected: notifier.sendImage,
-            onVoiceRecord: () => recordChatVoice(context, notifier.sendVoice),
-            onShareLocation: () =>
-                shareChatLocation(context, notifier.sendLocation),
-            onTyping: notifier.notifyTyping),
+        _hideWhile(
+            _searchOpen,
+            Column(mainAxisSize: MainAxisSize.min, children: [
+              if (state.blocked)
+                Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                    child: Text(
+                        'Собеседник ещё не перешёл на v2. Сообщения остаются в подписанной очереди и будут доставлены после перехода.',
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                            fontSize: 12))),
+              if (state.error != null && state.messages.isNotEmpty)
+                Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                    child: Text(
+                        'Не удалось выполнить действие. Проверьте подключение и повторите.',
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                            fontSize: 12))),
+              if (!isSelf && state.peerTyping) const TypingMessage(),
+              if (state.replyTo != null)
+                _replyPreview(context, state, notifier, peer, account),
+              MessageInput(
+                  key: ValueKey((account, peer)),
+                  draft: account.isEmpty
+                      ? null
+                      : (store: ref.watch(_chatDraftsProvider), peer: peer),
+                  maxLines: MediaQuery.sizeOf(context).height -
+                              MediaQuery.viewInsetsOf(context).bottom <
+                          600
+                      ? 3
+                      : 5,
+                  onSend: notifier.send,
+                  onImageSelected: notifier.sendImage,
+                  onVoiceRecord: () =>
+                      recordChatVoice(context, notifier.sendVoice),
+                  onShareLocation: () =>
+                      shareChatLocation(context, notifier.sendLocation),
+                  onTyping: notifier.notifyTyping),
+            ])),
       ]),
+    );
+    return PopScope(
+      canPop: !_searchOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeSearch();
+      },
+      child: scaffold,
     );
   }
 
@@ -260,94 +351,112 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
         groupChatMessages(DateTime.fromMillisecondsSinceEpoch(a.createdAt),
             DateTime.fromMillisecondsSinceEpoch(b.createdAt));
 
+    Widget buildRow(BuildContext context, int index) {
+      final reversed = msgs.length - 1 - index;
+      if (reversed < 0) {
+        return Padding(
+            padding: EdgeInsets.symmetric(vertical: 20, horizontal: 32),
+            child: Text('Начало переписки',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 11,
+                    color: context.shadeColor(ShadeColors.textMuted))));
+      }
+      final msg = msgs[reversed];
+      final previous = reversed > 0 ? msgs[reversed - 1] : null;
+      final next = reversed + 1 < msgs.length ? msgs[reversed + 1] : null;
+      final time = DateTime.fromMillisecondsSinceEpoch(msg.createdAt);
+      final startsDay = previous == null ||
+          DateTime.fromMillisecondsSinceEpoch(previous.createdAt).day !=
+              time.day ||
+          DateTime.fromMillisecondsSinceEpoch(previous.createdAt).month !=
+              time.month ||
+          DateTime.fromMillisecondsSinceEpoch(previous.createdAt).year !=
+              time.year;
+      final retracted = msg.status == 'retracted';
+      final reply = msg.reply;
+      return Column(
+          key: ValueKey(msg.ref),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (startsDay) ShadeDateSeparator(date: time),
+            ShadeMessageArrival(
+                animate: _arrivals.remove(msg.ref),
+                child: MessageBubble(
+                    text: retracted
+                        ? (msg.mine
+                            ? 'Сообщение отозвано'
+                            : 'Сообщение отозвано отправителем')
+                        : msg.mediaPending
+                            ? msg.isVoice
+                                ? 'Голосовое загружается…'
+                                : 'Фото загружается…'
+                            : msg.text,
+                    timestamp: time,
+                    isMine: msg.mine,
+                    isEncrypted: true,
+                    isImage: !retracted &&
+                        (msg.isImage || (msg.mediaPending && !msg.isVoice)),
+                    imageData: msg.isImage ? msg.imageData : null,
+                    myReaction: retracted ? null : msg.myReaction,
+                    peerReaction: retracted ? null : msg.peerReaction,
+                    voicePlayer:
+                        !retracted && msg.isVoice && msg.imageData != null
+                            ? NativeVoicePlayer(
+                                key: ValueKey(msg.reactionRef),
+                                id: msg.reactionRef,
+                                bytes: msg.imageData!,
+                                mine: msg.mine)
+                            : null,
+                    onOpenLocation:
+                        !retracted && chatCoordinates(msg.text) != null
+                            ? () => openChatLocation(context, msg.text)
+                            : null,
+                    imageLoading: msg.mediaPending,
+                    status: retracted ? 'sent' : msg.status,
+                    deliveryLabel: msg.statusLabel,
+                    groupedWithPrevious:
+                        previous != null && grouped(previous, msg),
+                    groupedWithNext: next != null && grouped(msg, next),
+                    onContextMenu: (anchor) => _messageMenu(
+                        this.context, anchor, msg, notifier, retracted),
+                    replyText: reply == null ? null : reply['text'] as String?,
+                    replySender: reply == null
+                        ? null
+                        : reply['from'] == account
+                            ? 'Вы'
+                            : '@${reply['from']}')),
+          ]);
+    }
+
+    final selected = _searchRef;
+    final target = selected == null
+        ? -1
+        : msgs.indexWhere((m) => m.ref == selected && _isSearchable(m));
+    final anchored = target >= 0;
+    const padding = EdgeInsets.only(top: 8, bottom: 12);
     return Stack(children: [
-      ListView.builder(
+      _hideWhile(
+        anchored,
+        ListView.builder(
           key: PageStorageKey('v2-messages-${widget.peer}'),
           controller: _scroll,
           reverse: true,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.only(top: 8, bottom: 12),
+          padding: padding,
           itemCount: msgs.length + 1,
-          itemBuilder: (context, index) {
-            final reversed = msgs.length - 1 - index;
-            if (reversed < 0) {
-              return Padding(
-                  padding: EdgeInsets.symmetric(vertical: 20, horizontal: 32),
-                  child: Text('Начало переписки',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 11,
-                          color: context.shadeColor(ShadeColors.textMuted))));
-            }
-            final msg = msgs[reversed];
-            final previous = reversed > 0 ? msgs[reversed - 1] : null;
-            final next = reversed + 1 < msgs.length ? msgs[reversed + 1] : null;
-            final time = DateTime.fromMillisecondsSinceEpoch(msg.createdAt);
-            final startsDay = previous == null ||
-                DateTime.fromMillisecondsSinceEpoch(previous.createdAt).day !=
-                    time.day ||
-                DateTime.fromMillisecondsSinceEpoch(previous.createdAt).month !=
-                    time.month ||
-                DateTime.fromMillisecondsSinceEpoch(previous.createdAt).year !=
-                    time.year;
-            final retracted = msg.status == 'retracted';
-            final reply = msg.reply;
-            return Column(
-                key: ValueKey(msg.ref),
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (startsDay) ShadeDateSeparator(date: time),
-                  ShadeMessageArrival(
-                      animate: _arrivals.remove(msg.ref),
-                      child: MessageBubble(
-                          text: retracted
-                              ? (msg.mine
-                                  ? 'Сообщение отозвано'
-                                  : 'Сообщение отозвано отправителем')
-                              : msg.mediaPending
-                                  ? msg.isVoice
-                                      ? 'Голосовое загружается…'
-                                      : 'Фото загружается…'
-                                  : msg.text,
-                          timestamp: time,
-                          isMine: msg.mine,
-                          isEncrypted: true,
-                          isImage: !retracted &&
-                              (msg.isImage ||
-                                  (msg.mediaPending && !msg.isVoice)),
-                          imageData: msg.isImage ? msg.imageData : null,
-                          myReaction: retracted ? null : msg.myReaction,
-                          peerReaction: retracted ? null : msg.peerReaction,
-                          voicePlayer:
-                              !retracted && msg.isVoice && msg.imageData != null
-                                  ? NativeVoicePlayer(
-                                      key: ValueKey(msg.reactionRef),
-                                      id: msg.reactionRef,
-                                      bytes: msg.imageData!,
-                                      mine: msg.mine)
-                                  : null,
-                          onOpenLocation:
-                              !retracted && chatCoordinates(msg.text) != null
-                                  ? () => openChatLocation(context, msg.text)
-                                  : null,
-                          imageLoading: msg.mediaPending,
-                          status: retracted ? 'sent' : msg.status,
-                          deliveryLabel: msg.statusLabel,
-                          groupedWithPrevious:
-                              previous != null && grouped(previous, msg),
-                          groupedWithNext: next != null && grouped(msg, next),
-                          onContextMenu: (anchor) => _messageMenu(
-                              this.context, anchor, msg, notifier, retracted),
-                          replyText:
-                              reply == null ? null : reply['text'] as String?,
-                          replySender: reply == null
-                              ? null
-                              : reply['from'] == account
-                                  ? 'Вы'
-                                  : '@${reply['from']}')),
-                ]);
-          }),
-      if (_away)
+          itemBuilder: buildRow,
+        ),
+      ),
+      if (anchored)
+        ShadeAnchoredChatHistory(
+          key: ValueKey(selected),
+          reverseCount: msgs.length + 1,
+          targetIndex: msgs.length - 1 - target,
+          reverseBuilder: buildRow,
+          padding: padding,
+        ),
+      if (!anchored && _away)
         Positioned(
             right: 16,
             bottom: 12,
@@ -397,7 +506,9 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
               label: 'Ответить',
               icon: Icons.reply_rounded,
               onTap: () {
-                if (context.mounted) notifier.setReply(msg);
+                if (!context.mounted) return;
+                _closeSearch();
+                notifier.setReply(msg);
               }),
         ChatMessageAction(
             label: 'Удалить у себя',

@@ -459,10 +459,19 @@ test('v1 server guard: upgrade_required on auth/send/refresh, live v1→v2 bridg
   // Bridge-ack tombstone (as the v2 process exports after the client ACKs):
   // v1 prunes the queue and advances the receipt to delivered; the sender
   // sees an honest messageStatus.
-  const statusEvent = new Promise(resolve => bobConn.socket.once('messageStatus', resolve));
-  await fs.writeFile(bridgeAckFile, JSON.stringify({ version: 1, updatedAt: Date.now(),
-    accounts: { guard_alice: { acked: [`guard_bob:${bridgedSend.id}`] } } }));
-  const status = await Promise.race([statusEvent, new Promise((_, rej) => setTimeout(() => rej(Error('no messageStatus within 30s')), 30000))]);
+  // Subscribe before publishing the ACK; don't leave a 30s timer alive after delivery.
+  const statusEvent = Promise.withResolvers();
+  bobConn.socket.once('messageStatus', statusEvent.resolve);
+  let status, statusTimer;
+  try {
+    await fs.writeFile(bridgeAckFile, JSON.stringify({ version: 1, updatedAt: Date.now(),
+      accounts: { guard_alice: { acked: [`guard_bob:${bridgedSend.id}`] } } }));
+    statusTimer = setTimeout(() => statusEvent.reject(Error('no messageStatus within 30s')), 30000);
+    status = await statusEvent.promise;
+  } finally {
+    clearTimeout(statusTimer);
+    bobConn.socket.off('messageStatus', statusEvent.resolve);
+  }
   assert.equal(status.msgId, bridgedSend.id);
   assert.equal(status.status, 'delivered');
   assert.equal(status.from, 'guard_alice');

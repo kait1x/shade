@@ -69,6 +69,8 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     var following = false;
+    var profileLoads = 0;
+    var feedLoads = 0;
     var liked = false;
     String? ownPost;
     final controller = AlphaController((action, body) async {
@@ -78,7 +80,9 @@ void main() {
             'accounts': ['bob']
           };
         case 'feed.profile':
-          return {'following': following};
+          profileLoads++;
+          if (profileLoads > 1) throw StateError('unavailable profile refresh');
+          return {'following': following, 'followers': 7};
         case 'feed.follow':
           following = body['following'] as bool;
           return {'following': following};
@@ -90,6 +94,7 @@ void main() {
           ownPost = body['text'] as String;
           return post('alice', ownPost!, false);
         case 'feed.list':
+          if (body['author'] == null) feedLoads++;
           return {
             'following': following,
             'posts': [
@@ -110,6 +115,7 @@ void main() {
     await tester.tap(find.text('Лента'));
     await tester.pumpAndSettle();
     expect(find.text('Лента пока пуста'), findsOneWidget);
+    expect(feedLoads, 1);
     await tester.tap(find.byTooltip('Найти людей'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('@bob'));
@@ -117,13 +123,17 @@ void main() {
     expect(find.text('Пост Бориса'), findsOneWidget);
     await tester.tap(find.text('Подписаться'));
     await tester.pumpAndSettle();
+    expect(following, isTrue);
     expect(find.text('Вы подписаны'), findsOneWidget);
+    expect(profileLoads, 1);
+    expect(feedLoads, 1, reason: 'do not refresh the hidden feed');
     await tester.tap(find.byTooltip('Нравится'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Убрать лайк'), findsOneWidget);
     await tester.tap(find.byTooltip('Назад к переписке'));
     await tester.pumpAndSettle();
     expect(find.text('Пост Бориса'), findsOneWidget);
+    expect(feedLoads, 2, reason: 'refresh once when returning to the feed');
     await tester.tap(find.byTooltip('Создать публикацию'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Пост Алисы');

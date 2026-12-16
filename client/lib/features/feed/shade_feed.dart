@@ -8,9 +8,12 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/services/message_image.dart';
+import '../../core/theme/shade_theme.dart';
 import '../../core/widgets/avatar_view.dart';
-import '../../core/widgets/shade_motion.dart';
 import '../../core/widgets/shade_glass.dart';
+import '../../core/widgets/shade_motion.dart';
+import '../../core/widgets/shade_states.dart';
+import '../chats/presentation/widgets/chat_photo_size.dart';
 import 'post_video.dart';
 
 typedef FeedRequest = Future<Object?> Function(String, Map<String, dynamic>);
@@ -23,6 +26,7 @@ class ShadeFeed extends StatefulWidget {
     this.author,
     this.avatar,
     this.bottomPadding = 24,
+    this.refreshVersion = 0,
     this.profileHeader,
     this.collection,
     this.media = false,
@@ -36,6 +40,7 @@ class ShadeFeed extends StatefulWidget {
   final String? author;
   final Widget Function(String, double)? avatar;
   final double bottomPadding;
+  final int refreshVersion;
   final Widget? profileHeader, collection;
   final bool media, showCollection;
   final VoidCallback? onPostsChanged;
@@ -200,11 +205,18 @@ class _ShadeFeedState extends State<ShadeFeed>
       _photos.release(oldWidget.viewer);
       _photos = _FeedPhotos.acquire(widget.viewer);
     }
-    if (oldWidget.media != widget.media ||
-        oldWidget.viewer != widget.viewer ||
-        oldWidget.author != widget.author) {
+    final changedAccount =
+        oldWidget.viewer != widget.viewer || oldWidget.author != widget.author;
+    if (changedAccount) {
+      _authorHandle = null;
+      _aliases = const [];
+      _following = false;
+    }
+    if (changedAccount || oldWidget.media != widget.media) {
       _posts.clear();
       _next = null;
+      _load();
+    } else if (oldWidget.refreshVersion != widget.refreshVersion) {
       _load();
     }
   }
@@ -282,6 +294,7 @@ class _ShadeFeedState extends State<ShadeFeed>
     if (delete) {
       final confirmed = await showDialog<bool>(
         context: context,
+        animationStyle: ShadeMotion.sheet(context),
         builder: (context) => AlertDialog(
           title: const Text('Удалить публикацию?'),
           actions: [
@@ -322,7 +335,14 @@ class _ShadeFeedState extends State<ShadeFeed>
   Future<void> _compose() async {
     final published =
         await Navigator.of(context, rootNavigator: true).push<bool>(
-      MaterialPageRoute(builder: (_) => _PostComposer(request: widget.request)),
+      PageRouteBuilder<bool>(
+        transitionDuration: ShadeMotion.duration(
+            context, ShadeMotion.screenDuration.inMilliseconds),
+        reverseTransitionDuration: ShadeMotion.duration(context, 180),
+        pageBuilder: (_, __, ___) => _PostComposer(request: widget.request),
+        transitionsBuilder: (context, animation, _, child) =>
+            ShadeMotion.screen(context, animation, child, lateral: true),
+      ),
     );
     if (mounted && published == true) {
       await _load();
@@ -348,7 +368,9 @@ class _ShadeFeedState extends State<ShadeFeed>
 
   Future<void> _find() async {
     final account = await showDialog<String>(
-        context: context, builder: (_) => _FindAuthor(request: widget.request));
+        context: context,
+        animationStyle: ShadeMotion.sheet(context),
+        builder: (_) => _FindAuthor(request: widget.request));
     if (mounted && account != null) await _open(account);
   }
 
@@ -373,7 +395,7 @@ class _ShadeFeedState extends State<ShadeFeed>
                   child: Text(_following ? 'Вы подписаны' : 'Подписаться'),
                 ),
         ),
-      if (_loading) const Center(child: CircularProgressIndicator()),
+      if (_loading) const Center(child: ShadeLoadingIndicator()),
       if (!_loading && _failed)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -404,6 +426,37 @@ class _ShadeFeedState extends State<ShadeFeed>
               ? TextButton(onPressed: _find, child: const Text('Найти'))
               : null,
         ),
+      if (!_loading && _failed)
+        _FeedNotice(
+          icon: Icons.cloud_off_rounded,
+          title: 'Не удалось загрузить публикации',
+          action: TextButton.icon(
+              onPressed: () => _load(),
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Повторить')),
+        ),
+      if (!_loading && !_failed && _posts.isEmpty)
+        if (author == null)
+          ShadeMessageArrival(
+            animate: !MediaQuery.disableAnimationsOf(context),
+            child: ShadeEmptyState(
+              icon: Icons.dynamic_feed_outlined,
+              title: 'Лента пока пуста',
+              description: 'Найдите людей и подпишитесь на них',
+              action: ShadeTapScale(
+                child: FilledButton.icon(
+                  onPressed: _find,
+                  icon: const Icon(Icons.person_search_outlined),
+                  label: const Text('Найти'),
+                ),
+              ),
+            ),
+          )
+        else
+          _FeedNotice(
+              icon:
+                  widget.media ? Icons.image_outlined : Icons.article_outlined,
+              title: widget.media ? 'Медиа пока нет' : 'Публикаций пока нет'),
       if (widget.media)
         for (var index = 0; index < _posts.length; index += 3)
           Row(key: ValueKey(_posts[index]['id']), children: [
@@ -427,7 +480,7 @@ class _ShadeFeedState extends State<ShadeFeed>
             photos: _photos,
             key: ValueKey((widget.viewer, _photoKey(post))),
             post: post,
-            avatar: _avatar(post['author'] as String, 36),
+            avatar: _avatar(post['author'] as String, 38),
             request: widget.request,
             onAuthor: () => _open(post['author'] as String),
             onLike: _loading ? null : () => _changePost(post),
@@ -509,30 +562,45 @@ class _ShadeFeedState extends State<ShadeFeed>
     }
     return Scaffold(
       appBar: AppBar(
-        title: Text(author == null ? 'Лента' : 'Публикации'),
+        centerTitle: false,
+        titleSpacing: author == null ? 18 : 0,
+        toolbarHeight: 64,
+        title: Text(author == null ? 'Лента' : 'Публикации',
+            style: const TextStyle(
+                fontSize: 25,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -.55)),
         actions: [
           if (author == null)
-            IconButton(
-                tooltip: 'Найти людей',
-                onPressed: _find,
-                icon: const Icon(Icons.person_search_outlined)),
+            ShadeTapScale(
+                child: IconButton(
+                    tooltip: 'Найти людей',
+                    onPressed: _find,
+                    icon: const Icon(Icons.person_search_outlined))),
           if (_own)
-            IconButton(
-                tooltip: 'Создать публикацию',
-                onPressed: _compose,
-                icon: const Icon(Icons.add_rounded)),
+            ShadeTapScale(
+                child: IconButton.filled(
+                    tooltip: 'Создать публикацию',
+                    onPressed: _compose,
+                    style: IconButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(13)),
+                    ),
+                    icon: Icon(Icons.add_rounded,
+                        color: Theme.of(context).colorScheme.onPrimary))),
+          const SizedBox(width: 12),
         ],
       ),
       body: RefreshIndicator(
         onRefresh: _load,
         child: LayoutBuilder(builder: (context, constraints) {
-          final margin = max(12.0, (constraints.maxWidth - 620) / 2);
+          final margin = max(16.0, (constraints.maxWidth - 620) / 2);
           return ListView.builder(
             controller: _scroll,
             scrollCacheExtent: const ScrollCacheExtent.viewport(2),
             physics: const AlwaysScrollableScrollPhysics(),
             padding:
-                EdgeInsets.fromLTRB(margin, 12, margin, widget.bottomPadding),
+                EdgeInsets.fromLTRB(margin, 4, margin, widget.bottomPadding),
             itemCount: items.length,
             itemBuilder: (_, index) => items[index],
           );
@@ -540,6 +608,28 @@ class _ShadeFeedState extends State<ShadeFeed>
       ),
     );
   }
+}
+
+class _FeedNotice extends StatelessWidget {
+  const _FeedNotice({required this.icon, required this.title, this.action});
+  final IconData icon;
+  final String title;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => ShadeMessageArrival(
+        animate: !MediaQuery.disableAnimationsOf(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Column(children: [
+            Icon(icon,
+                size: 28, color: context.shadeColor(ShadeColors.textSecondary)),
+            const SizedBox(height: 8),
+            Text(title, textAlign: TextAlign.center),
+            if (action != null) action!,
+          ]),
+        ),
+      );
 }
 
 class _ProfileFeedWidth extends StatelessWidget {
@@ -617,35 +707,76 @@ class _MediaTileState extends State<_MediaTile> {
               return IconButton(
                   tooltip: 'Загрузить фото снова',
                   icon: const Icon(Icons.refresh_rounded),
-                  onPressed: () => setState(() => _photo = _loadPhoto()));
+                  onPressed: () => setState(() {
+                        _photo = _loadPhoto();
+                      }));
             }
-            if (bytes == null)
-              return const ColoredBox(color: Color(0xff171719));
-            return Semantics(
-                button: true,
-                label: 'Открыть фотографию',
-                child: GestureDetector(
-                  onTap: () => showDialog<void>(
-                      context: context,
-                      builder: (context) => Dialog(
-                            backgroundColor: Colors.black,
-                            child: Stack(
-                                alignment: AlignmentDirectional.topEnd,
-                                children: [
-                                  InteractiveViewer(
-                                      child: Image.memory(bytes,
-                                          fit: BoxFit.contain)),
-                                  const CloseButton(color: Colors.white),
-                                ]),
-                          )),
-                  child: ClipRRect(
-                      borderRadius: BorderRadius.circular(9),
-                      child: Image.memory(bytes,
-                          cacheWidth: 420, fit: BoxFit.cover)),
-                ));
+            if (bytes == null) {
+              return ColoredBox(
+                  color: context.shadeColor(ShadeColors.surfaceCard));
+            }
+            return _FeedPhoto(bytes: bytes, thumbnail: true);
           },
         ));
   }
+}
+
+/// Both surfaces use the same bytes and zoom route; tapping never re-fetches.
+class _FeedPhoto extends StatelessWidget {
+  const _FeedPhoto({required this.bytes, this.thumbnail = false});
+  final Uint8List bytes;
+  final bool thumbnail;
+
+  void _view(BuildContext context) => showDialog<void>(
+        context: context,
+        animationStyle: ShadeMotion.sheet(context),
+        builder: (_) => Dialog.fullscreen(
+          backgroundColor: Colors.black,
+          child: Stack(fit: StackFit.expand, children: [
+            InteractiveViewer(
+              child: Image.memory(bytes,
+                  fit: BoxFit.contain, semanticLabel: 'Фото публикации'),
+            ),
+            Align(
+              alignment: AlignmentDirectional.topEnd,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: CloseButton(
+                    color: Colors.white,
+                    style:
+                        IconButton.styleFrom(backgroundColor: Colors.black54)),
+              ),
+            ),
+          ]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: 'Открыть фотографию',
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(thumbnail ? 9 : 12),
+          child: InkWell(
+            onTap: () => _view(context),
+            child: Image.memory(
+              bytes,
+              fit: thumbnail ? BoxFit.cover : BoxFit.contain,
+              semanticLabel: thumbnail ? null : 'Фото публикации',
+              // Resolve cache hits immediately, fade in newly decoded frames only.
+              frameBuilder: (context, child, frame, sync) =>
+                  sync || MediaQuery.disableAnimationsOf(context)
+                      ? child
+                      : AnimatedOpacity(
+                          opacity: frame == null ? 0 : 1,
+                          duration: const Duration(milliseconds: 170),
+                          curve: Curves.easeOutCubic,
+                          child: child,
+                        ),
+            ),
+          ),
+        ),
+      );
 }
 
 class _PostCard extends StatefulWidget {
@@ -681,7 +812,7 @@ class _PostCardState extends State<_PostCard> {
     }
   }
 
-  Future<Uint8List>? _photo;
+  Future<Widget>? _photo;
 
   @override
   void initState() {
@@ -689,8 +820,16 @@ class _PostCardState extends State<_PostCard> {
     if (widget.post['hasPhoto'] == true) _photo = _loadPhoto();
   }
 
-  Future<Uint8List> _loadPhoto() => widget.photos.load(
-      _photoKey(widget.post), widget.post['id'] as String, widget.request);
+  // Reserve the frame before decoding. A like or rebuild must not parse the
+  // image header again or move the controls while the photo fades in.
+  Future<Widget> _loadPhoto() => widget.photos
+      .load(_photoKey(widget.post), widget.post['id'] as String, widget.request)
+      .then<Widget>(
+        (bytes) => AspectRatio(
+          aspectRatio: chatPhotoRatio(bytes) ?? 1,
+          child: _FeedPhoto(bytes: bytes),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -698,114 +837,186 @@ class _PostCardState extends State<_PostCard> {
     final liked = post['liked'] == true;
     final author = post['author'] as String;
     final time = DateTime.fromMillisecondsSinceEpoch(post['createdAt'] as int);
-    final locale = MaterialLocalizations.of(context);
+    String pair(int value) => value.toString().padLeft(2, '0');
+    // Match the Russian app copy even when the host browser is in English.
+    final stamp = '${pair(time.day)}.${pair(time.month)}.${time.year}'
+        ' · ${pair(time.hour)}:${pair(time.minute)}';
     return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: ShadeFrosted(
-            child: Material(
-                type: MaterialType.transparency,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      ListTile(
-                        onTap: widget.onAuthor,
-                        leading: widget.avatar,
-                        title: Text(_handleLabel(
-                            post.containsKey('handle')
-                                ? post['handle'] as String?
-                                : author,
-                            author)),
-                        subtitle: Text(
-                            '${locale.formatShortDate(time)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(time))}'),
-                        trailing: widget.onDelete == null
-                            ? null
-                            : IconButton(
-                                tooltip: 'Удалить публикацию',
-                                icon: const Icon(Icons.delete_outline),
-                                onPressed: _liking ? null : widget.onDelete,
-                              ),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ShadeFrosted(
+        radius: 16,
+        child: Material(
+          type: MaterialType.transparency,
+          clipBehavior: Clip.antiAlias,
+          borderRadius: BorderRadius.circular(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                onTap: widget.onAuthor,
+                contentPadding: const EdgeInsets.only(left: 14, right: 6),
+                minLeadingWidth: 38,
+                horizontalTitleGap: 10,
+                minTileHeight: 66,
+                leading: widget.avatar,
+                title: Text(
+                  _handleLabel(
+                      post.containsKey('handle')
+                          ? post['handle'] as String?
+                          : author,
+                      author),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      letterSpacing: -.2),
+                ),
+                subtitle: Text(stamp,
+                    style: TextStyle(
+                        color: context.shadeColor(ShadeColors.textSecondary),
+                        fontSize: 12,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
+                trailing: widget.onDelete == null
+                    ? null
+                    : IconButton(
+                        tooltip: 'Удалить публикацию',
+                        icon:
+                            const Icon(Icons.delete_outline_rounded, size: 20),
+                        color: context.shadeColor(ShadeColors.textSecondary),
+                        onPressed: _liking ? null : widget.onDelete,
                       ),
-                      if ((post['text'] as String).isNotEmpty)
-                        Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                            child: SelectableText(post['text'] as String)),
-                      if (widget.post['hasVideo'] == true)
-                        TextButton.icon(
-                          onPressed: () => showPostVideo(context,
-                              widget.request, widget.post['id'] as String),
-                          icon: const Icon(Icons.play_circle_outline_rounded),
-                          label: const Text('Воспроизвести видео'),
-                        ),
-                      if (_photo != null)
-                        AspectRatio(
-                          aspectRatio: 1.2,
-                          child: FutureBuilder<Uint8List>(
-                            future: _photo,
-                            builder: (context, snapshot) {
-                              if (snapshot.hasError) {
-                                return TextButton(
-                                    onPressed: () =>
-                                        setState(() => _photo = _loadPhoto()),
-                                    child:
-                                        const Text('Повторить загрузку фото'));
-                              }
-                              final photo = snapshot.data;
-                              if (photo == null)
-                                return const ColoredBox(
-                                    color: Color(0xff171719));
-                              return GestureDetector(
-                                onTap: () => showDialog<void>(
-                                  context: context,
-                                  builder: (_) => Dialog(
-                                    backgroundColor: Colors.black,
-                                    child: Stack(
-                                        alignment: AlignmentDirectional.topEnd,
-                                        children: [
-                                          InteractiveViewer(
-                                              child: Image.memory(photo,
-                                                  fit: BoxFit.contain)),
-                                          const CloseButton(
-                                              color: Colors.white),
-                                        ]),
-                                  ),
-                                ),
-                                child: Image.memory(photo,
-                                    fit: BoxFit.contain,
-                                    semanticLabel: 'Фото публикации'),
-                              );
-                            },
-                          ),
-                        ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Semantics(
-                          selected: liked,
-                          child: Tooltip(
-                            message: liked ? 'Убрать лайк' : 'Нравится',
-                            child: TextButton.icon(
-                              onPressed: _liking || widget.onLike == null
-                                  ? null
-                                  : _like,
-                              icon: Icon(
-                                  liked
-                                      ? Icons.favorite
-                                      : Icons.favorite_border,
-                                  color: liked
-                                      ? Theme.of(context).colorScheme.error
-                                      : null),
-                              label: Text('${post['likes']}',
-                                  semanticsLabel:
-                                      '${liked ? 'Убрать лайк' : 'Нравится'}, ${post['likes']}'),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+              ),
+              if ((post['text'] as String).isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                  child: SelectableText(post['text'] as String,
+                      style: const TextStyle(fontSize: 15, height: 1.4)),
+                ),
+              if (post['hasVideo'] == true)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                  child: ShadeTapScale(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => showPostVideo(
+                          context, widget.request, post['id'] as String),
+                      icon: const Icon(Icons.play_circle_outline_rounded),
+                      label: const Text('Воспроизвести видео'),
+                    ),
                   ),
-                ))));
+                ),
+              if (_photo != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
+                  child: FutureBuilder<Widget>(
+                    future: _photo,
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return TextButton(
+                            onPressed: () => setState(() {
+                                  _photo = _loadPhoto();
+                                }),
+                            child: const Text('Повторить загрузку фото'));
+                      }
+                      final photo = snapshot.data;
+                      return photo == null
+                          ? const SizedBox(
+                              height: 130,
+                              child: Center(child: ShadeLoadingIndicator()))
+                          : ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 520),
+                              child: photo,
+                            );
+                    },
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: _Reaction(
+                      liked: liked,
+                      likes: '${post['likes']}',
+                      onTap: _liking || widget.onLike == null ? null : _like),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
+}
+
+/// Animate only the acknowledged change, never the post or its media subtree.
+class _Reaction extends StatelessWidget {
+  const _Reaction(
+      {required this.liked, required this.likes, required this.onTap});
+  final bool liked;
+  final String likes;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final label = liked ? 'Убрать лайк' : 'Нравится';
+    final duration = ShadeMotion.duration(context, 210);
+    final glyph = Row(
+      key: ValueKey((liked, likes)),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            size: 19),
+        const SizedBox(width: 6),
+        Text(likes,
+            style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontFeatures: [FontFeature.tabularFigures()])),
+      ],
+    );
+    return Semantics(
+      selected: liked,
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: TextButton(
+          onPressed: onTap,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(58, 34),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            animationDuration: duration,
+            foregroundColor: liked ? colors.onPrimary : colors.onSurface,
+            backgroundColor: liked
+                ? colors.primary
+                : colors.onSurface.withValues(alpha: .065),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          child: Semantics(
+            label: '$label, $likes',
+            excludeSemantics: true,
+            child: duration == Duration.zero
+                ? glyph
+                : AnimatedSwitcher(
+                    duration: duration,
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: _pulse,
+                    child: glyph,
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static Widget _pulse(Widget child, Animation<double> animation) =>
+      FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(
+          scale: animation.drive(Tween(begin: .72, end: 1.0)),
+          child: child,
+        ),
+      );
 }
 
 class _PostComposer extends StatefulWidget {
@@ -850,12 +1061,13 @@ class _PostComposerState extends State<_PostComposer> {
           throw const FormatException('Выберите MP4 размером до 1,1 МБ');
         }
         final bytes = await file.readAsBytes();
-        if (mounted)
+        if (mounted) {
           setState(() {
             _photo = null;
             _video = bytes;
             _videoName = file.name;
           });
+        }
         return;
       }
       if (await file.length() > 20 * 1024 * 1024) {
@@ -866,12 +1078,13 @@ class _PostComposerState extends State<_PostComposer> {
       if (bytes.length > 800000) {
         throw const FormatException('Выберите фото меньшего размера');
       }
-      if (mounted)
+      if (mounted) {
         setState(() {
           _photo = bytes;
           _video = null;
           _videoName = null;
         });
+      }
     } catch (error) {
       if (mounted) {
         setState(() => _error =
@@ -890,7 +1103,9 @@ class _PostComposerState extends State<_PostComposer> {
     final video = _video;
     if (_sending ||
         _picking ||
-        (text.isEmpty && photo == null && video == null)) return;
+        (text.isEmpty && photo == null && video == null)) {
+      return;
+    }
     if (text.length > 4000) {
       setState(() => _error = 'Сократите текст публикации');
       return;
@@ -928,73 +1143,160 @@ class _PostComposerState extends State<_PostComposer> {
     }
   }
 
+  Widget _attachment() {
+    final busy = _sending || _picking;
+    if (_photo case final photo?) {
+      return Column(children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+              height: 200, child: Image.memory(photo, fit: BoxFit.contain)),
+        ),
+        TextButton(
+          onPressed: busy ? null : () => setState(() => _photo = null),
+          child: const Text('Убрать фото'),
+        ),
+      ]);
+    }
+    if (_video != null) {
+      return Column(children: [
+        Text(_videoName ?? 'Видео',
+            maxLines: 2, overflow: TextOverflow.ellipsis),
+        TextButton(
+          onPressed: busy ? null : () => setState(() => _video = null),
+          child: const Text('Убрать видео'),
+        ),
+      ]);
+    }
+    return Wrap(spacing: 8, runSpacing: 4, children: [
+      ShadeTapScale(
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12)),
+          onPressed: busy ? null : _pick,
+          icon: const Icon(Icons.image_outlined, size: 18),
+          label: const Text('Добавить фото'),
+        ),
+      ),
+      ShadeTapScale(
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12)),
+          onPressed: busy ? null : () => _pick(video: true),
+          icon: const Icon(Icons.movie_outlined, size: 18),
+          label: const Text('Добавить MP4'),
+        ),
+      ),
+    ]);
+  }
+
   @override
-  Widget build(BuildContext context) => PopScope(
-        canPop: !_sending,
-        child: Scaffold(
-          appBar: AppBar(title: const Text('Новая публикация')),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              TextField(
-                controller: _text,
-                enabled: !_sending,
-                minLines: 5,
-                maxLines: 12,
-                maxLength: 4000,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(hintText: 'Что нового?'),
-              ),
-              if (_photo != null) ...[
-                SizedBox(
-                    height: 200,
-                    child: Image.memory(_photo!, fit: BoxFit.contain)),
-                TextButton(
-                    onPressed: _sending || _picking
-                        ? null
-                        : () => setState(() => _photo = null),
-                    child: const Text('Убрать фото')),
-              ] else if (_video != null) ...[
-                Text(_videoName ?? 'Видео'),
-                TextButton(
-                  onPressed: _sending || _picking
-                      ? null
-                      : () => setState(() => _video = null),
-                  child: const Text('Убрать видео'),
-                ),
-              ] else
-                Wrap(spacing: 10, children: [
-                  OutlinedButton.icon(
-                      onPressed: _sending || _picking ? null : _pick,
-                      icon: const Icon(Icons.image_outlined),
-                      label: const Text('Добавить фото')),
-                  OutlinedButton.icon(
-                      onPressed: _sending || _picking
+  Widget build(BuildContext context) {
+    final secondary = context.shadeColor(ShadeColors.textSecondary);
+    final duration = ShadeMotion.duration(context, 190);
+    return PopScope(
+      canPop: !_sending,
+      child: Scaffold(
+        appBar: AppBar(
+          titleSpacing: 0,
+          toolbarHeight: 64,
+          title: const Text('Новая публикация'),
+        ),
+        body: SafeArea(
+          top: false,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 652),
+              child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                children: [
+                  ShadeFrosted(
+                    radius: 16,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: _text,
+                            enabled: !_sending,
+                            minLines: 5,
+                            maxLines: 12,
+                            maxLength: 4000,
+                            decoration: const InputDecoration(
+                              hintText: 'Что нового?',
+                              contentPadding: EdgeInsets.fromLTRB(4, 12, 4, 0),
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                            ),
+                          ),
+                          const Divider(height: 20),
+                          AnimatedSize(
+                            duration: duration,
+                            alignment: Alignment.topLeft,
+                            curve: Curves.easeOutCubic,
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: _attachment(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(children: [
+                    Icon(Icons.public_rounded, size: 16, color: secondary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text('Публикацию увидят пользователи Shade',
+                          style: TextStyle(color: secondary, fontSize: 13)),
+                    ),
+                  ]),
+                  if (_error case final message?)
+                    ShadeMessageArrival(
+                      animate: duration != Duration.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(message,
+                            style: TextStyle(
+                                color: Theme.of(context).colorScheme.error)),
+                      ),
+                    ),
+                  const SizedBox(height: 18),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _text,
+                    builder: (context, value, child) => FilledButton(
+                      style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 48)),
+                      onPressed: _sending ||
+                              _picking ||
+                              (_photo == null &&
+                                  _video == null &&
+                                  value.text.trim().isEmpty)
                           ? null
-                          : () => _pick(video: true),
-                      icon: const Icon(Icons.movie_outlined),
-                      label: const Text('Добавить MP4')),
-                ]),
-              const SizedBox(height: 12),
-              const Text('Публикацию увидят пользователи Shade'),
-              if (_error != null)
-                Text(_error!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              const SizedBox(height: 12),
-              FilledButton(
-                  onPressed: _sending ||
-                          _picking ||
-                          (_photo == null &&
-                              _video == null &&
-                              _text.text.trim().isEmpty)
-                      ? null
-                      : _publish,
-                  child: Text(_sending ? 'Публикуем…' : 'Опубликовать')),
-            ],
+                          : _publish,
+                      child: child!,
+                    ),
+                    child: AnimatedSwitcher(
+                      duration: duration,
+                      child: Text(_sending ? 'Публикуем…' : 'Опубликовать',
+                          key: ValueKey(_sending)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 String _handleLabel(String? handle, String account, {bool pending = false}) {
@@ -1042,57 +1344,97 @@ class _FindAuthorState extends State<_FindAuthor> {
   void _search() {
     final query =
         _query.text.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
-    setState(() => _results = _find(query));
+    final results = _find(query);
+    setState(() {
+      _results = results;
+    });
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Найти людей'),
-        content: SizedBox(
-          width: 380,
-          height: 300,
-          child: Column(children: [
-            TextField(
-              controller: _query,
-              maxLength: 33,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) => _search(),
-              decoration: InputDecoration(
-                  labelText: 'Никнейм',
-                  suffixIcon: IconButton(
+  Widget build(BuildContext context) => Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        constraints: const BoxConstraints(maxWidth: 408, maxHeight: 432),
+        insetAnimationDuration: ShadeMotion.duration(context, 160),
+        clipBehavior: Clip.antiAlias,
+        child: CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                child: Row(children: [
+                  const Expanded(
+                      child: Text('Найти людей',
+                          style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -.3))),
+                  IconButton(
+                      tooltip: 'Закрыть',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded)),
+                ]),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                child: TextField(
+                  controller: _query,
+                  maxLength: 33,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _search(),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    labelText: 'Никнейм',
+                    suffixIcon: IconButton(
                       tooltip: 'Найти',
                       onPressed: _search,
-                      icon: const Icon(Icons.search))),
+                      icon: const Icon(Icons.search_rounded),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            Expanded(
-                child: FutureBuilder<List<_Person>>(
+            FutureBuilder<List<_Person>>(
               future: _results,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const SliverToBoxAdapter(
+                    child: Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Center(child: ShadeLoadingIndicator())),
+                  );
                 }
-                if (snapshot.hasError)
-                  return const Center(child: Text('Не удалось найти людей'));
+                if (snapshot.hasError || snapshot.data!.isEmpty) {
+                  return SliverToBoxAdapter(
+                      child: _FeedNotice(
+                    icon: snapshot.hasError
+                        ? Icons.cloud_off_rounded
+                        : Icons.person_search_outlined,
+                    title: snapshot.hasError
+                        ? 'Не удалось найти людей'
+                        : 'Никого не нашли',
+                  ));
+                }
                 final accounts = snapshot.data!;
-                if (accounts.isEmpty)
-                  return const Center(child: Text('Никого не нашли'));
-                return ListView.builder(
-                    itemCount: accounts.length,
-                    itemBuilder: (context, index) {
-                      final person = accounts[index];
-                      return ListTile(
-                          leading: AvatarView(name: person.handle, size: 36),
-                          title: Text('@${person.handle}'),
-                          onTap: () => Navigator.pop(context, person.account));
-                    });
+                return SliverList.builder(
+                  itemCount: accounts.length,
+                  itemBuilder: (context, index) {
+                    final person = accounts[index];
+                    return ListTile(
+                      leading: AvatarView(name: person.handle, size: 36),
+                      title: Text('@${person.handle}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing:
+                          const Icon(Icons.chevron_right_rounded, size: 18),
+                      onTap: () => Navigator.pop(context, person.account),
+                    );
+                  },
+                );
               },
-            )),
-          ]),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Закрыть'))
-        ],
       );
 }

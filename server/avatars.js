@@ -3,6 +3,9 @@ const sharp = require('sharp');
 const {createHash} = require('node:crypto');
 const fail = (status, message) => { throw Object.assign(new Error(message), {status}); };
 
+const avatarFrames = new Set(['none', 'minimal', 'silver', 'graphite', 'mercuryFang', 'lockCircuit', 'spectralOrbit', 'razorRelay']);
+const isAvatarFrame = frame => avatarFrames.has(frame);
+
 // Gallery originals never reach disk. Validate the actual decoded format,
 // reject animation/bombs, then re-encode to remove EXIF/GPS and other metadata.
 async function normalizeAvatar(value) {
@@ -35,10 +38,11 @@ function avatarFields(settings,user,name) {
   return {image:custom ? settings.avatarImage : null,
     // Explicit null hides the Google photo even after a new Google sign-in.
     imageUrl:custom ? null : (user.avatarUrl || null),
-    frame:owns ? (settings.avatarFrame || 'none') : 'none', revision:settings.avatarRevision || 0,
+    frame:owns && isAvatarFrame(settings.avatarFrame) ? settings.avatarFrame : 'none',
+    revision:settings.avatarRevision || 0,
     displayName:settings.displayName || user.displayName || name,
     ...(Object.hasOwn(user, 'handle') ? {handle:user.handle, aliases:user.aliases} : {})};
 }
 // Reused nicknames must never inherit a deleted account's private photo.
 const avatarOwner = user => createHash('sha256').update(user.publicKey || '').digest('hex');
-module.exports={normalizeAvatar,avatarFields,avatarOwner};
+module.exports={normalizeAvatar,avatarFields,avatarOwner,isAvatarFrame};

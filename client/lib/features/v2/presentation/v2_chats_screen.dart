@@ -15,6 +15,7 @@ import 'package:shade/core/theme/shade_theme.dart';
 import 'package:shade/core/widgets/shade_chat_list.dart';
 import 'package:shade/core/widgets/avatar_view.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
+import 'package:shade/core/widgets/shade_new_chat.dart';
 import 'package:shade/core/widgets/shade_ui.dart';
 
 import 'v2_social.dart';
@@ -89,7 +90,7 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
             child: ShadeChatListLayout(
               scrollKey: const PageStorageKey('v2-chats-scroll'),
               keyboardOpen: keyboardOpen,
-              onCompose: () => _startNewChat(context, ref),
+              onCompose: () => _startNewChat(context),
               slivers: [
                 SliverToBoxAdapter(
                   child: ShadeChatsHeader(
@@ -207,142 +208,162 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
     ]);
   }
 
-  Future<void> _startNewChat(BuildContext context, WidgetRef ref) async {
+  Future<void> _startNewChat(BuildContext context) async {
     if (_navigating) return;
     _navigating = true;
     _searchFocus.unfocus();
     ShadeMotion.selection(context);
     String? peer;
     try {
-      peer = await _showNewChatDialog(context, ref);
+      peer = await _showNewChatPage(context);
     } finally {
       _navigating = false;
     }
     if (mounted && peer != null) await _openChat(peer);
   }
 
-  /// Добавление контакта: явная сверка genesis digest вне relay.
-  Future<String?> _showNewChatDialog(
-      BuildContext context, WidgetRef ref) async {
-    var enteredAccount = '';
-    var enteredDigest = '';
-    var error = '';
-    var busy = false;
-    final peer = await showDialog<String>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-            builder: (ctx, setDialogState) => AlertDialog(
-                  title: const Text('Новый чат'),
-                  scrollable: true,
-                  content: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                            'Введите ник друга. Если вы уже обменялись кодами безопасности, здесь можно сразу сверить ключ.',
-                            style: TextStyle(
-                                fontSize: 13,
-                                color: context
-                                    .shadeColor(ShadeColors.textSecondary),
-                                height: 1.5)),
-                        const SizedBox(height: 16),
-                        TextField(
-                            key: const Key('new-chat-account'),
-                            onChanged: (text) => enteredAccount = text,
-                            autocorrect: false,
-                            decoration: const InputDecoration(
-                                labelText: 'Никнейм друга',
-                                hintText: '@никнейм')),
-                        const SizedBox(height: 12),
-                        TextField(
-                            key: const Key('new-chat-digest'),
-                            onChanged: (text) => enteredDigest = text,
-                            autocorrect: false,
-                            maxLines: 2,
-                            decoration: const InputDecoration(
-                                labelText: 'Код безопасности (необязательно)',
-                                hintText: 'Вставьте скопированный код')),
-                        if (error.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          Text(error,
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(ctx).colorScheme.error)),
-                        ],
-                      ]),
-                  actions: [
-                    TextButton(
-                        onPressed: busy ? null : () => Navigator.pop(ctx),
-                        child: const Text('Отмена')),
-                    FilledButton(
-                        key: const Key('new-chat-submit'),
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                if (busy) return;
-                                final peer = enteredAccount
-                                    .trim()
-                                    .toLowerCase()
-                                    .replaceFirst(RegExp(r'^@'), '');
-                                final digest = enteredDigest
-                                    .toLowerCase()
-                                    .replaceAll(RegExp(r'\s+'), '');
-                                if (!accountPattern.hasMatch(peer)) {
-                                  setDialogState(() => error =
-                                      'Проверьте никнейм. Можно использовать латинские буквы, цифры и подчёркивания.');
-                                  return;
-                                }
-                                if (digest.isNotEmpty &&
-                                    !hex64Pattern.hasMatch(digest)) {
-                                  setDialogState(() => error =
-                                      'Вставьте код целиком. Он состоит из 64 символов.');
-                                  return;
-                                }
-                                setDialogState(() {
-                                  busy = true;
-                                  error = '';
-                                });
-                                try {
-                                  final social = ref.read(v2SocialProvider);
-                                  final account = social == null
-                                      ? peer
-                                      : await social.resolveHandle(peer);
-                                  if (account == null) {
-                                    if (ctx.mounted) {
-                                      setDialogState(() {
-                                        busy = false;
-                                        error =
-                                            'Аккаунт с таким никнеймом не найден.';
-                                      });
-                                    }
-                                    return;
-                                  }
-                                  if (!ctx.mounted) return;
-                                  if (account !=
-                                      ref.read(v2SyncProvider)?.account) {
-                                    await ref
-                                        .read(v2ChatListProvider.notifier)
-                                        .addContact(account,
-                                            digest.isEmpty ? null : digest);
-                                  }
-                                  if (ctx.mounted) Navigator.pop(ctx, account);
-                                } catch (e) {
-                                  if (!ctx.mounted) return;
-                                  setDialogState(() {
-                                    busy = false;
-                                    error = _contactError(e);
-                                  });
-                                }
-                              },
-                        child: busy
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: ShadeLoadingIndicator(strokeWidth: 2))
-                            : const Text('Открыть чат')),
-                  ],
-                )));
-    return peer;
+  /// Open above the tab shell, as on mobile web. The result is only delivered
+  /// to _startNewChat after the native contact flow completes successfully.
+  Future<String?> _showNewChatPage(BuildContext context) =>
+      Navigator.of(context, rootNavigator: true).push<String>(
+        PageRouteBuilder<String>(
+          transitionDuration: ShadeMotion.duration(
+              context, ShadeMotion.screenDuration.inMilliseconds),
+          reverseTransitionDuration: ShadeMotion.duration(context, 180),
+          transitionsBuilder: (context, animation, _, child) =>
+              ShadeMotion.screen(context, animation, child, lateral: true),
+          pageBuilder: (context, _, __) => const _NativeNewChat(),
+        ),
+      );
+}
+
+class _NativeNewChat extends ConsumerStatefulWidget {
+  const _NativeNewChat();
+
+  @override
+  ConsumerState<_NativeNewChat> createState() => _NativeNewChatState();
+}
+
+class _NativeNewChatState extends ConsumerState<_NativeNewChat> {
+  final _field = TextEditingController();
+  String _enteredDigest = '';
+  String _error = '';
+  bool _busy = false;
+  bool _verify = false;
+
+  String get _peer =>
+      _field.text.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
   }
+
+  Future<void> _find() async {
+    if (_busy || !mounted) return;
+    // A popped route can still be mounted during its reverse transition.
+    // A late lookup must not add a contact or pop the previous screen.
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return;
+    final peer = _peer;
+    if (!accountPattern.hasMatch(peer)) return;
+    final digest = _verify
+        ? _enteredDigest.toLowerCase().replaceAll(RegExp(r'\s+'), '')
+        : '';
+    if (digest.isNotEmpty && !hex64Pattern.hasMatch(digest)) {
+      setState(
+          () => _error = 'Вставьте код целиком. Он состоит из 64 символов.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      final social = ref.read(v2SocialProvider);
+      final account = social == null ? peer : await social.resolveHandle(peer);
+      if (!mounted || !route.isCurrent) return;
+      if (account == null) {
+        setState(() {
+          _busy = false;
+          _error = 'Аккаунт с таким никнеймом не найден.';
+        });
+        return;
+      }
+      if (account != ref.read(v2SyncProvider)?.account) {
+        await ref
+            .read(v2ChatListProvider.notifier)
+            .addContact(account, digest.isEmpty ? null : digest);
+      }
+      if (mounted && route.isCurrent) Navigator.pop(context, account);
+    } catch (e) {
+      if (!mounted || !route.isCurrent) return;
+      setState(() {
+        _busy = false;
+        _error = _contactError(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: SafeArea(
+          child: ShadeNewChatForm(
+            field: _field,
+            fieldKey: const Key('new-chat-account'),
+            submitKey: const Key('new-chat-submit'),
+            busy: _busy,
+            valid: accountPattern.hasMatch(_peer),
+            error: _error,
+            close: () {
+              if (ModalRoute.isCurrentOf(context) == true) {
+                Navigator.pop(context);
+              }
+            },
+            onInput: () => setState(() => _error = ''),
+            onSubmit: _find,
+            verificationField: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    key: const Key('new-chat-verify'),
+                    icon: const Icon(Icons.shield_outlined, size: 17),
+                    label: Text(_verify ? 'Скрыть сверку' : 'Сверить ключ'),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                              _verify = !_verify;
+                              if (!_verify) {
+                                _enteredDigest = '';
+                                _error = '';
+                              }
+                            }),
+                  ),
+                ),
+                if (_verify)
+                  TextField(
+                    key: const Key('new-chat-digest'),
+                    enabled: !_busy,
+                    onChanged: (text) => setState(() {
+                      _enteredDigest = text;
+                      _error = '';
+                    }),
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Код безопасности',
+                      hintText: 'Вставьте скопированный код',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
 }
 
 class _ChatTile extends StatefulWidget {

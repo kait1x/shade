@@ -4,7 +4,7 @@
 // и конверты, ключи и расшифрованная история не покидают браузер.
 import * as c from './device_crypto.mjs';
 import { b64, unb64, check, hash, sign, requestText, messageText, verifyHistory, genesisText } from './protocol/device-v2.mjs';
-import { readState, writeState, refreshDurability } from './alpha-storage.mjs';
+import { readState, writeState, refreshDurability, withoutMessages } from './alpha-storage.mjs';
 import { createPairingChallenge, decodeChallenge, buildPairingOffer, encodeOffer, decodeOffer,
   verifyPairingOffer, buildPairingConfirmation, encodeConfirmation, decodeConfirmation,
   verifyPairingConfirmation } from './pairing.mjs';
@@ -22,6 +22,7 @@ const pushKeyB64Url = (sub, name) => btoa(String.fromCharCode(...new Uint8Array(
 // ref — уникальный ключ сообщения в локальной истории; digest — хэш операции
 // (имя + тело), который подписывается при доказательстве запроса.
 export const ref = m => `${m.from}:${m.deviceId}:${m.id}`;
+const envelopeRefs = message => message.chunkRefs ?? message.mediaRefs ?? [message.ref];
 export const digest = (op, body = null) => hash(JSON.stringify([op, body]));
 // Alpha wire payload agreement (opaque to the signed device-v2 envelope):
 // plain text stays plain text; a reply adds {"shade":1,"t","r":{ref,from,text}};
@@ -32,6 +33,8 @@ const SEND_BATCH_LIMIT = 8;
 const SEND_BATCH_BYTES = 1536 * 1024;
 const MEDIA_CHUNK_BYTES = 32768;
 export const voiceMime = mime => /^audio\/(webm|ogg|mp4|aac|wav|mpeg)$/i.test(mime);
+const avatarFrames = new Set(['none', 'minimal', 'silver', 'graphite', 'mercuryFang', 'lockCircuit', 'spectralOrbit', 'razorRelay']);
+const avatarFrame = frame => avatarFrames.has(frame) ? frame : 'none';
 const reactionEmojis = new Set(['👍', '❤️', '😂', '🔥', '😮', '😢']);
 function validReaction(reaction) {
   return typeof reaction?.target === 'string' && reaction.target.length > 0 &&
@@ -328,8 +331,15 @@ export class AlphaClient extends EventTarget {
     let directory;
     // A concurrent tab or a linked device can renew while we are signing.
     for (let attempt = 0; attempt < 2; attempt++) {
-      const server = await api('/api/session');
-      check(server.authenticated && server.account === this.session.account, 'google_login_required');
+      // Unlike signed operations, this probe reports a missing cookie as HTTP 200.
+      // Let HTTP sync renew it even when the realtime socket is unavailable.
+      const server = await this.withDeviceSession(async () => {
+        const status = await api('/api/session');
+        check(status.authenticated !== false, 'login_required');
+        return status;
+      });
+      check(server.authenticated && server.account === this.session.account &&
+        server.kind !== 'recovery', 'google_login_required');
       if (Number.isSafeInteger(server.serverTime) && server.serverTime > 0) {
         this.serverClock = { time: server.serverTime, at: performance.now() };
       }
@@ -541,7 +551,7 @@ export class AlphaClient extends EventTarget {
         displayName: data.displayName || '',
         avatarImage: typeof data.image === 'string' ? data.image : null,
         avatarImageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : null,
-        avatarFrame: ['none', 'minimal', 'silver', 'graphite'].includes(data.frame) ? data.frame : 'none',
+        avatarFrame: avatarFrame(data.frame),
         avatarRevision: data.revision || 0,
         avatarDigest: await hash(typeof data.image === 'string' && data.image ? data.image : ''),
       };
@@ -551,6 +561,7 @@ export class AlphaClient extends EventTarget {
   }
   async saveProfile(data) {
     return this.exclusive(async () => {
+      check(data.frame === undefined || avatarFrames.has(data.frame), 'Неизвестная рамка аватара');
       let revision = this.state.profile?.avatarRevision ?? 0;
       if (data.displayName !== undefined) {
         check(typeof data.displayName === 'string' &&
@@ -559,8 +570,7 @@ export class AlphaClient extends EventTarget {
         await this.adapterRequest('PUT', '/profile/name', { displayName: data.displayName });
       }
       if (data.avatar !== undefined || data.frame !== undefined) {
-        const frame = ['none', 'minimal', 'silver', 'graphite'].includes(data.frame)
-          ? data.frame : (this.state.profile?.avatarFrame ?? 'none');
+        const frame = data.frame ?? avatarFrame(this.state.profile?.avatarFrame);
         let uploadId = null;
         if (data.avatar !== undefined && typeof data.avatar === 'string') {
           uploadId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
@@ -589,7 +599,7 @@ export class AlphaClient extends EventTarget {
         displayName: committed.displayName || '',
         avatarImage: typeof committed.image === 'string' ? committed.image : null,
         avatarImageUrl: typeof committed.imageUrl === 'string' ? committed.imageUrl : null,
-        avatarFrame: ['none', 'minimal', 'silver', 'graphite'].includes(committed.frame) ? committed.frame : 'none',
+        avatarFrame: avatarFrame(committed.frame),
         avatarRevision: committed.revision || revision,
         avatarDigest: await hash(typeof committed.image === 'string' && committed.image ? committed.image : ''),
       };
@@ -667,21 +677,19 @@ export class AlphaClient extends EventTarget {
       await this.save(next);
     });
   }
-  // Local-only self profile: display name, avatar and frame live in the
   // Local-only removal, mirroring Android «Удалить у себя». A queued send is
   // cancelled; a fetched message is ACKed first so the relay queue cannot
   // redeliver it after deletion. Other devices keep their copy.
   async deleteLocal(messageRef) {
     return this.exclusive(async () => {
       check(typeof messageRef === 'string', 'Некорректное сообщение');
-      const next = structuredClone(this.state);
-      const message = next.messages.find(m => m.ref === messageRef);
+      const message = this.state.messages.find(m => m.ref === messageRef);
       check(message, 'Сообщение не найдено');
-      const pending = next.pendingAck.includes(messageRef);
-      if (pending) await this.operation('ack', [messageRef]);
-      next.pendingAck = next.pendingAck.filter(item => item !== messageRef);
-      next.outbox = next.outbox.filter(m => ref(m) !== messageRef);
-      next.messages = next.messages.filter(m => m.ref !== messageRef);
+      const refs = new Set(envelopeRefs(message));
+      const pending = this.state.pendingAck.filter(item => refs.has(item));
+      if (pending.length) await this.operation('ack', pending);
+      const next = withoutMessages(this.state, [messageRef]);
+      next.pendingAck = next.pendingAck.filter(item => !refs.has(item));
       await this.save(next);
     });
   }
@@ -690,16 +698,15 @@ export class AlphaClient extends EventTarget {
   async retract(messageRef) {
     return this.exclusive(async () => {
       check(typeof messageRef === 'string', 'Некорректное сообщение');
-      const next = structuredClone(this.state);
-      const message = next.messages.find(m => m.ref === messageRef);
+      const message = this.state.messages.find(m => m.ref === messageRef);
       check(message, 'Сообщение не найдено');
       check(message.from === this.session.account, 'Отзывать может только отправитель');
-      const refs = message.mediaRefs || [messageRef];
+      const refs = envelopeRefs(message);
+      check(refs.length && refs.every(r => r && !r.startsWith('media:')), 'Нет данных для отзыва вложения');
       await this.operation('retract', refs);
+      const next = withoutMessages(this.state, [messageRef]);
       next.pendingAck = next.pendingAck.filter(item => !refs.includes(item));
-      next.outbox = next.outbox.filter(m => !refs.includes(ref(m)));
-      next.messages = next.messages.filter(m => m.ref !== messageRef);
-      next.retractionSince = Math.max(next.retractionSince ?? 0, Date.now() - 1000);
+      // Only a fetched page may advance the cursor: peer deletions may be unseen.
       await this.save(next);
     });
   }
@@ -1092,6 +1099,7 @@ export class AlphaClient extends EventTarget {
               mime: decoded.media.mime, total: decoded.media.total,
               from: m.from, to: m.to, createdAt: m.createdAt, chunks: {} };
             slot.chunks[decoded.media.index] = decoded.media.chunk;
+            (slot.chunkRefs ??= {})[decoded.media.index] = ref(m);
             if (Object.keys(slot.chunks).length === slot.total) {
               const ordered = [];
               for (let index = 0; index < slot.total; index++) {
@@ -1107,6 +1115,9 @@ export class AlphaClient extends EventTarget {
               }
               if (!next.messages.some(item => item.ref === `media:${decoded.media.id}`)) {
                 next.messages.push({ ref: `media:${decoded.media.id}`,
+                  // Old, partially received media may lack some refs. Keep the
+                  // holes explicit so transferSavedHistory never shifts indices.
+                  chunkRefs: ordered.map((_, index) => slot.chunkRefs[index] ?? null),
                   media: { mime: slot.mime, data: b64(bytes) },
                   from: slot.from, to: slot.to, createdAt: slot.createdAt,
                   status: slot.from === this.session.account ? 'accepted' : 'received', devices: [] });
@@ -1126,10 +1137,11 @@ export class AlphaClient extends EventTarget {
         const retractionCursor = next.retractionSince ?? 0;
         const tombstones = await this.operation('retractions', { since: retractionCursor });
         if (tombstones.retractions?.length) {
-          if (next === this.state) next = structuredClone(this.state);
-          for (const tombstone of tombstones.retractions) {
-            next.messages = next.messages.filter(item => item.ref !== tombstone.ref);
-            next.outbox = next.outbox.filter(out => ref(out) !== tombstone.ref);
+          const removed = new Set(tombstones.retractions.map(item => item.ref));
+          next = withoutMessages(next, removed);
+          if (next.parts === this.state.parts && next.parts) next.parts = { ...next.parts };
+          for (const [id, slot] of Object.entries(next.parts ?? {})) {
+            if (Object.values(slot.chunkRefs ?? {}).some(r => removed.has(r))) delete next.parts[id];
           }
           next.retractionSince = Math.max(retractionCursor,
             ...tombstones.retractions.map(item => item.deletedAt));
@@ -1157,7 +1169,7 @@ export class AlphaClient extends EventTarget {
       !(item.devices?.length && item.devices.every(device => device.readAt)));
     const media = sent.filter(item => item.chunkRefs?.length);
     // One signed request per batch of refs, including refs from different photos.
-    const refs = [...new Set([...text.map(item => item.ref), ...media.flatMap(item => item.chunkRefs)])];
+    const refs = [...new Set([...text.map(item => item.ref), ...media.flatMap(item => item.chunkRefs.filter(Boolean))])];
     if (!refs.length) return;
     const statuses = new Map();
     for (let index = 0; index < refs.length; index += 200) {
@@ -1191,7 +1203,7 @@ export class AlphaClient extends EventTarget {
     const meta = { name: data.displayName || '', digest: await hash(data.image || ''),
       handle: Object.hasOwn(data, 'handle') ? data.handle : account,
       aliases: Array.isArray(data.aliases) ? data.aliases : [],
-      frame: ['none', 'minimal', 'silver', 'graphite'].includes(data.frame) ? data.frame : 'none',
+      frame: avatarFrame(data.frame),
       image: typeof data.image === 'string' ? data.image : null,
       imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : null, at: Date.now() };
     this.peerMetaCache[account] = meta;

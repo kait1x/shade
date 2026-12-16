@@ -65,6 +65,7 @@ abstract final class ShadeGlass {
                   child: const SizedBox(width: 30, height: 3),
                 ),
               ),
+              // Paint ListTile ink above the frosted decoration, not behind it.
               Flexible(
                 child: Material(
                   type: MaterialType.transparency,

@@ -163,6 +163,61 @@ test('refreshDurability re-commits without changing revision (pagehide flush)', 
   await refreshDurability(session, value, 0);
 });
 
+test('a stale tab hiding at revision 4 cannot roll back a queued Saved Message at 5', async t => {
+  globalThis.window = new EventTarget();
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+  t.after(() => { delete globalThis.window; delete navigator.onLine; });
+  const { AlphaClient } = await import('../../client/web/alpha-client.mjs');
+  const { refreshDurability } = await import('../../client/web/alpha-storage.mjs');
+  const { vault, session, genesis, manifest } = await identity('saved_tabs');
+  const current = new AlphaClient();
+  current.session = session;
+  current.revision = 0;
+  const initial = { own: { root: vault.signingKey, genesis, history: [manifest] },
+    contacts: {}, messages: [], outbox: [], pendingAck: [], registered: true };
+  for (let i = 0; i < 4; i++) await current.save(initial);
+  const stale = await readState(session);
+  assert.equal(stale.revision, 4);
+  const id = await current.send(session.account, 'Избранное без сети');
+  assert.equal(current.revision, 5);
+  assert.equal(current.state.outbox[0].id, id);
+
+  // The pagehide / visibilitychange path is fire-and-forget in the UI.
+  await refreshDurability(session, stale.value, stale.revision);
+  const reopened = await readState(session);
+  assert.equal(reopened.revision, 5);
+  assert.equal(reopened.value.messages[0].text, 'Избранное без сети');
+  assert.deepEqual(reopened.value.outbox, current.state.outbox, 'retain the original signed envelope');
+  // Normal writes by a stale tab must still signal a conflict, not overwrite or auto-merge.
+  await assert.rejects(() => writeState(session, stale.value, stale.revision), /другой вкладке/);
+  assert.equal(await writeState(session, reopened.value, reopened.revision), 6);
+});
+
+test('a pagehide flush never substitutes in-memory edits even at the current revision', async () => {
+  const { refreshDurability } = await import('../../client/web/alpha-storage.mjs');
+  const session = { id: 'tab', account: 'saved_tabs', storage: await crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']) };
+  const saved = { messages: [{ ref: 'a:b:c', text: 'keep' }], outbox: [{ id: 'c' }] };
+  await writeState(session, saved, 0);
+  await refreshDurability(session, { messages: [], outbox: [] }, 1);
+  assert.deepEqual(await readState(session), { revision: 1, value: saved });
+});
+
+test('a losing cross-tab delete cannot journal a removal before the CAS check', async t => {
+  const session = { id: 'journal', account: 'saved_tabs', storage: await crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']) };
+  const saved = { messages: [{ ref: 'a:b:c', text: 'keep' }], outbox: [] };
+  await writeState(session, saved, 0);
+  // Another tab commits between the delete's initial read and its write transaction.
+  const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, 'decrypt', async (...args) => {
+    await writeState(session, saved, 1);
+    return decrypt(...args);
+  }, { times: 1 });
+  await assert.rejects(() => writeState(session, { messages: [], outbox: [] }, 1), /другой вкладке/);
+  assert.deepEqual(await readState(session), { revision: 2, value: saved });
+});
+
 test('v1 databases upgrade additively to v2 without losing vaults', async () => {
   // Simulate a pre-existing version-1 database with a stored vault record.
   const vault = await createVault('upgrade_test', phrase);

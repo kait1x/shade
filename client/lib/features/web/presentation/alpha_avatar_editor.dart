@@ -7,6 +7,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shade/core/widgets/avatar_frame.dart';
 import 'package:shade/core/widgets/avatar_view.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
+import 'package:shade/core/widgets/shade_avatar_frame_picker.dart';
+import 'package:shade/core/widgets/shade_avatar_studio_preview.dart';
 
 import 'package:shade/features/profile/presentation/avatar_crop.dart';
 
@@ -24,6 +26,7 @@ class AlphaAvatarEditor extends StatefulWidget {
   final Uint8List? initialImage;
   final String initialName;
   final AvatarFrame initialFrame;
+  final bool initialFocusFrames;
   final Future<void> Function({
     required AvatarFrame frame,
     required bool replaceImage,
@@ -37,6 +40,7 @@ class AlphaAvatarEditor extends StatefulWidget {
       required this.initialName,
       required this.initialFrame,
       required this.save,
+      this.initialFocusFrames = false,
       this.pickImage});
   @override
   State<AlphaAvatarEditor> createState() => _AlphaAvatarEditorState();
@@ -44,6 +48,7 @@ class AlphaAvatarEditor extends StatefulWidget {
 
 class _AlphaAvatarEditorState extends State<AlphaAvatarEditor> {
   late AvatarFrame _frame = widget.initialFrame;
+  final _frameSection = GlobalKey();
   ui.Image? _source;
   AvatarCrop? _crop;
   bool _removed = false,
@@ -56,6 +61,19 @@ class _AlphaAvatarEditorState extends State<AlphaAvatarEditor> {
   bool get _locked => _busy || _picking;
   bool get _changed =>
       _source != null || _removed || _frame != widget.initialFrame;
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialFocusFrames) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final section = _frameSection.currentContext;
+        if (mounted && section != null) {
+          Scrollable.ensureVisible(section, alignment: .04);
+        }
+      });
+    }
+  }
+
   @override
   void dispose() {
     _source?.dispose();
@@ -238,26 +256,14 @@ class _AlphaAvatarEditorState extends State<AlphaAvatarEditor> {
                                                     color: _secondary,
                                                     fontSize: 13,
                                                     height: 1.5)),
-                                            const SizedBox(height: 28),
-                                            LayoutBuilder(
-                                                builder: (context, area) {
-                                              final side = math.min(
-                                                  280.0, area.maxWidth);
-                                              return Center(
-                                                  child: _avatarPreview(side));
-                                            }),
                                             const SizedBox(height: 16),
-                                            Text(
-                                                _source != null && !_removed
-                                                    ? (_preview
-                                                        ? 'Предпросмотр результата'
-                                                        : 'Перемещайте фото и меняйте масштаб')
-                                                    : 'Виден пользователям Shade',
-                                                textAlign: TextAlign.center,
-                                                style: const TextStyle(
-                                                    color: _secondary,
-                                                    fontSize: 12,
-                                                    height: 1.5)),
+                                            ShadeAvatarStudioPreview(
+                                              displayName: widget.initialName,
+                                              frame: _frame,
+                                              editingCrop: _source != null &&
+                                                  !_removed && !_preview,
+                                              avatar: _avatarPreview,
+                                            ),
                                             if (_source != null &&
                                                 !_removed) ...[
                                               const SizedBox(height: 12),
@@ -363,29 +369,22 @@ class _AlphaAvatarEditorState extends State<AlphaAvatarEditor> {
                                                         color: _border),
                                                     foregroundColor: _text)),
                                             const SizedBox(height: 28),
-                                            const Text('ОФОРМЛЕНИЕ',
-                                                style: TextStyle(
+                                            Text('ОФОРМЛЕНИЕ',
+                                                key: _frameSection,
+                                                style: const TextStyle(
                                                     color: _secondary,
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w600,
                                                     letterSpacing: 1.4)),
                                             const SizedBox(height: 12),
-                                            LayoutBuilder(
-                                                builder:
-                                                    (context, area) => Wrap(
-                                                            spacing: 8,
-                                                            runSpacing: 8,
-                                                            children: [
-                                                              for (final frame
-                                                                  in AvatarFrame
-                                                                      .values)
-                                                                SizedBox(
-                                                                    width: (area.maxWidth -
-                                                                            8) /
-                                                                        2,
-                                                                    child: _frameOption(
-                                                                        frame))
-                                                            ])),
+                                            ShadeAvatarFramePicker(
+                                              selected: _frame,
+                                              onSelected: _locked
+                                                  ? null
+                                                  : (frame) => setState(
+                                                      () => _frame = frame),
+                                              preview: _framePreview,
+                                            ),
                                             if (hasImage) ...[
                                               const SizedBox(height: 14),
                                               TextButton.icon(
@@ -495,67 +494,23 @@ class _AlphaAvatarEditorState extends State<AlphaAvatarEditor> {
                   frame: _frame,
                   size: side)));
 
-  Widget _frameOption(AvatarFrame frame) {
-    final selected = frame == _frame;
-    final label = switch (frame) {
-      AvatarFrame.none => 'None',
-      AvatarFrame.minimal => 'Minimal',
-      AvatarFrame.silver => 'Silver',
-      AvatarFrame.graphite => 'Graphite'
-    };
-    return Semantics(
-        selected: selected,
-        button: true,
-        label: 'Рамка $label',
-        child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-                onTap: _locked
-                    ? null
-                    : () {
-                        if (_frame == frame) return;
-                        ShadeMotion.selection(context);
-                        setState(() => _frame = frame);
-                      },
-                borderRadius: BorderRadius.circular(14),
-                child: AnimatedContainer(
-                    duration: ShadeMotion.duration(context, 180),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                        color: selected ? _surface : Colors.black,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                            color:
-                                selected ? const Color(0xFF77777E) : _border)),
-                    child: Row(children: [
-                      SizedBox.square(
-                          dimension: 32,
-                          child: _source != null && !_removed
-                              ? AvatarFrameDecoration(
-                                  frame: frame,
-                                  size: 32,
-                                  child: ClipOval(
-                                      child: CustomPaint(
-                                          painter: _CropPainter(
-                                              _source!, _crop!.rect, true))))
-                              : AvatarView(
-                                  name: widget.initialName,
-                                  size: 32,
-                                  frame: frame,
-                                  image: _removed
-                                      ? null
-                                      : widget.initialImage)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: Text(label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style:
-                                  const TextStyle(fontSize: 12, color: _text))),
-                      if (selected)
-                        const Icon(Icons.check_rounded, size: 14, color: _text)
-                    ])))));
-  }
+  Widget _framePreview(AvatarFrame frame, double size) =>
+      _source != null && !_removed
+          ? AvatarFrameDecoration(
+              frame: frame,
+              size: size,
+              child: ClipOval(
+                child: CustomPaint(
+                  painter: _CropPainter(_source!, _crop!.rect, true),
+                ),
+              ),
+            )
+          : AvatarView(
+              name: widget.initialName,
+              frame: frame,
+              size: size,
+              image: _removed ? null : widget.initialImage,
+            );
 
   Widget _cropView(double side) => Focus(
       autofocus: true,

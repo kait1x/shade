@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:shade/core/data/chat_connections.dart';
+import 'package:shade/core/data/shade_drafts.dart';
 import 'package:shade/core/widgets/avatar_frame.dart';
 
 /// Presentation-only projection. The existing JS client owns keys, encrypted
@@ -13,17 +14,19 @@ class AlphaController extends ChangeNotifier {
   }
 
   late final ChatConnections connections;
+  ShadeDrafts _drafts = ShadeDrafts();
+  ShadeDrafts get drafts => _drafts;
 
   @override
   void dispose() {
     connections.dispose();
+    _drafts.dispose();
     super.dispose();
   }
 
   final Future<Object?> Function(String action, Map<String, dynamic> payload)
       dispatch;
-  Uint8List? _avatarBytes;
-  String _avatarDigest = '';
+  (String, Future<Uint8List?>)? _avatar;
   final Map<String, (String, Uint8List?)> _peerAvatars = {};
   Map<String, dynamic> data = {};
   String get account => data['account'] as String? ?? '';
@@ -43,6 +46,11 @@ class AlphaController extends ChangeNotifier {
       Map<String, dynamic>.from(data['notes'] as Map? ?? {});
   Map<String, dynamic> get profile =>
       Map<String, dynamic>.from(data['profile'] as Map? ?? {});
+  AvatarFrame get profileFrame {
+    final name = profile['frame'];
+    return AvatarFrame.values.firstWhere((frame) => frame.name == name,
+        orElse: () => AvatarFrame.none);
+  }
   // Key card presentation data (public material): identicon seed + genesis
   // digest, projected by alpha-ui.mjs; null until the vault is unlocked.
   Map<String, dynamic>? get key => data['key'] == null
@@ -87,16 +95,28 @@ class AlphaController extends ChangeNotifier {
 
   Future<void> act(String action, [Map<String, dynamic> payload = const {}]) =>
       dispatch(action, payload);
-  // Avatar bytes travel on demand, keyed by the projected digest, so the
-  // base64 image is not re-sent with every snapshot.
+  // The hero and all frame thumbnails share a single bridge request, even
+  // for accounts with no uploaded photo (a digest can map to null).
   Future<Uint8List?> avatarImage(String digest) async {
     if (digest.isEmpty) return null;
-    if (_avatarDigest == digest && _avatarBytes != null) return _avatarBytes;
+    final cached = _avatar;
+    if (cached != null && cached.$1 == digest) return cached.$2;
+    final pending = _readAvatar();
+    _avatar = (digest, pending);
+    try {
+      return await pending;
+    } catch (_) {
+      if (_avatar?.$2 == pending) _avatar = null;
+      rethrow;
+    }
+  }
+
+  Future<Uint8List?> _readAvatar() async {
+    final owner = account;
     final result = (await dispatch('profile.avatar', const {})) as Map?;
+    if (owner != account) return null;
     final image = result?['image'] as String?;
-    _avatarDigest = digest;
-    _avatarBytes = image == null ? null : base64Decode(image);
-    return _avatarBytes;
+    return image == null ? null : base64Decode(image);
   }
 
   // Peer avatars resolve through the v2 profile adapter, cached per account
@@ -136,6 +156,12 @@ class AlphaController extends ChangeNotifier {
           .map((v) => Map<String, dynamic>.from(v as Map))
           .toList();
   void apply(Map<String, dynamic> value) {
+    if (value['account'] != data['account'] ||
+        (value['mode'] == 'recovery' && data['mode'] != 'recovery')) {
+      _avatar = null;
+      _drafts.dispose();
+      _drafts = ShadeDrafts();
+    }
     final retainMessages = value['messagesUnchanged'] == true &&
         value['account'] == data['account'] &&
         !value.containsKey('messages');

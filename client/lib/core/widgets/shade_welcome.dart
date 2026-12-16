@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/shade_theme.dart';
 import 'shade_logo.dart';
+import 'shade_motion.dart';
 
 /// Google's four-colour G, drawn in the original 24-unit coordinate system.
 class _GoogleMark extends CustomPainter {
@@ -78,10 +79,13 @@ class ShadeGoogleButton extends StatelessWidget {
           ? const SizedBox.square(
               dimension: 20, child: CustomPaint(painter: _GoogleMark()))
           : const SizedBox.square(
-              dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+              dimension: 18, child: ShadeLoadingIndicator(strokeWidth: 2)),
       label: Text(progress ?? 'Продолжить с Google'),
       style: FilledButton.styleFrom(
         backgroundColor: const Color(0xFFF1F1F1),
+        side: Theme.of(context).brightness == Brightness.light
+            ? BorderSide(color: context.shadeColor(ShadeColors.greyBorder))
+            : BorderSide.none,
         foregroundColor: ShadeColors.black,
         minimumSize: const Size.fromHeight(52),
         textStyle: const TextStyle(
@@ -122,39 +126,67 @@ class ShadeWelcomeLayout extends StatelessWidget {
           style: TextStyle(
               fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -1)),
     ]);
+    final medallion = Container(
+      width: heroSize,
+      height: heroSize,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            context.shadeColor(ShadeColors.surfaceElevated),
+            context.shadeColor(ShadeColors.surfaceCard),
+          ],
+        ),
+        border: Border.all(color: context.shadeColor(ShadeColors.greyBorder)),
+      ),
+      child: Center(child: ShadeLogo(size: heroSize)),
+    );
     final mainContent = <Widget>[
       Center(
-        child: Container(
-          width: heroSize,
-          height: heroSize,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border:
-                Border.all(color: ShadeColors.violet.withValues(alpha: .15)),
-            color: ShadeColors.surfaceCard,
-          ),
-          child: Center(child: ShadeLogo(size: heroSize)),
-        ),
+        child: MediaQuery.disableAnimationsOf(context)
+            ? medallion
+            : TweenAnimationBuilder<double>(
+                duration: ShadeMotion.duration(context, 360),
+                curve: Curves.easeOutCubic,
+                tween: Tween(begin: 0, end: 1),
+                child: medallion,
+                builder: (_, value, child) => Transform.rotate(
+                  angle: -.14 * (1 - value),
+                  child:
+                      Transform.scale(scale: .86 + .14 * value, child: child),
+                ),
+              ),
       ),
       SizedBox(height: compact ? 6 : 14),
       Text('Свои люди.\nЛичные разговоры.',
+          textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: narrow ? 27 : 36,
+            color: context.shadeColor(ShadeColors.textPrimary),
+            fontSize: narrow
+                ? 27
+                : viewport.width < 400
+                    ? 32
+                    : 36,
             fontWeight: FontWeight.w700,
             letterSpacing: -1.3,
             height: 1.12,
           )),
       SizedBox(height: compact ? 4 : 12),
-      const Text('Место для ваших разговоров,\nфотографий и маленьких планов.',
+      Text('Место для ваших разговоров,\nфотографий и маленьких планов.',
+          textAlign: TextAlign.center,
           style: TextStyle(
-              color: ShadeColors.textSecondary, fontSize: 15, height: 1.6)),
+              color: context.shadeColor(ShadeColors.textSecondary),
+              fontSize: 15,
+              height: 1.5)),
       SizedBox(height: compact ? 8 : 20),
       Container(
         padding: EdgeInsets.all(compact ? 16 : 20),
         decoration: BoxDecoration(
-          color: ShadeColors.surfaceCard.withValues(alpha: .9),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: ShadeColors.greyBorder),
+          color: context.shadeColor(ShadeColors.surfaceCard),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: context.shadeColor(ShadeColors.greyBorder)),
         ),
         child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -163,7 +195,7 @@ class ShadeWelcomeLayout extends StatelessWidget {
     ];
     return Scaffold(
       body: ColoredBox(
-        color: ShadeColors.black,
+        color: context.shadeColor(ShadeColors.black),
         child: SafeArea(
           child: LayoutBuilder(builder: (context, constraints) {
             final minimumHeight = fillScreen

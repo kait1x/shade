@@ -2,7 +2,7 @@ name: Build Shade Web and Android
 
 on:
   push:
-    branches: [release/matte-glass-beta44]
+    branches: [release/full-beta45]
   workflow_dispatch:
     inputs:
       version:
@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 env:
-  SHADE_VERSION: ${{ inputs.version || '2.1.0-beta.44' }}
-  SHADE_BUILD_NUMBER: ${{ inputs.android_build_number || '351' }}
+  SHADE_VERSION: ${{ inputs.version || '2.1.0-beta.45' }}
+  SHADE_BUILD_NUMBER: ${{ inputs.android_build_number || '352' }}
 
 
 jobs:
@@ -62,6 +62,13 @@ jobs:
         run: |
           flutter test --no-pub test/shade_matte_dock_test.dart
           flutter test --no-pub test/native_v2_ui_test.dart test/web_chat_parity_test.dart --name 'header compose and overlay dock|PWA chat rows, message date and scroll clearance|chat search and dock respect the open keyboard'
+      - name: Verify the integrated customization and chat tools
+        run: |
+          flutter test --no-pub test/shade_avatar_frame_picker_test.dart test/shade_profile_studio_test.dart test/shade_chat_search_test.dart test/shade_drafts_test.dart
+          flutter test --no-pub test/web_chat_lifecycle_test.dart test/web_conversation_search_test.dart
+      - name: Verify relay integration regressions
+        working-directory: server
+        run: node --test test/avatars.test.js test/alpha-avatar-frames.test.mjs test/alpha-client-deletion.test.mjs test/alpha-delivery-reconnect.test.mjs test/alpha-storage.test.mjs
       - name: Build Web
         run: python3 tools/build_web_alpha.py
       - name: Package Web for the existing Alpha server

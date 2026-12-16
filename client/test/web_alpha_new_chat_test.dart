@@ -292,6 +292,7 @@ void main() {
     expect(find.text('Ключ не сверен'), findsOneWidget);
     await tester.tap(find.byKey(const Key('conversation-profile')));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Назад к переписке'), findsOneWidget);
     await tester.tap(find.text('Настройки контакта'));
     await tester.pumpAndSettle();
     expect(find.text('Ключ не сверен'), findsOneWidget);
@@ -302,7 +303,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
         actions.where((e) => e['action'] == 'verify').length, 1);
-    Navigator.of(tester.element(find.text('Сверить'))).pop();
+    Navigator.of(tester.element(find.text('Ключ не сверен'))).pop();
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Назад к переписке'));
     await tester.pumpAndSettle();
@@ -344,6 +345,7 @@ void main() {
     await tester.pumpWidget(ShadeAlphaApp(controller: c));
     await tester.pumpAndSettle();
     expect(find.text('Начните разговор'), findsOneWidget);
+    expect(find.text('Найдите собеседника по никнейму.'), findsOneWidget);
     await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     expect(find.text('Новый разговор'), findsOneWidget);
@@ -376,7 +378,22 @@ void main() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
-    final c = AlphaController((_, __) async => null);
+    final actions = <String>[];
+    final findGate = Completer<void>();
+    late final AlphaController c;
+    c = AlphaController((action, payload) async {
+      actions.add(action);
+      if (action == 'find') {
+        await findGate.future;
+        throw StateError('Никнейм не найден');
+      }
+      if (action == 'select') {
+        c.apply(projection(selected: payload['account'] as String,
+            peers: [{'account': 'bob', 'pinned': true}],
+            messages: [hello('bob')]));
+      }
+      return null;
+    });
     c.apply(projection(peers: [
       {'account': 'bob', 'pinned': true}
     ], messages: [
@@ -387,9 +404,35 @@ void main() {
     await tester.tap(find.byTooltip('Новый чат'));
     await tester.pumpAndSettle();
     expect(find.text('Новый разговор'), findsOneWidget);
-    await tester.tap(find.byTooltip('Назад'));
+    final sidebar = find.text('Сообщения');
+    final field = find.byKey(const Key('new-chat-field'));
+    expect(sidebar, findsOneWidget);
+    expect(tester.getTopLeft(field).dx,
+        greaterThan(tester.getTopRight(sidebar).dx));
+    expect(find.byKey(const Key('message-field')), findsNothing);
+    await tester.enterText(field, 'unknown_friend');
+    tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
-    expect(find.text('Сообщения'), findsOneWidget);
+    expect(sidebar, findsNothing);
+    expect(tester.widget<TextField>(field).controller!.text, 'unknown_friend');
+    tester.view.physicalSize = const Size(1200, 900);
+    await tester.pumpAndSettle();
+    expect(sidebar, findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, 'unknown_friend');
+    await tester.tap(find.byKey(const Key('new-chat-find')));
+    await tester.pump();
+    expect(find.text('Ищем…'), findsOneWidget);
+    expect(find.text('bob').hitTestable(), findsNothing,
+        reason: 'a pending find must not race a click selecting an existing conversation');
+    expect(actions, isNot(contains('select')));
+    findGate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Никнейм не найден'), findsOneWidget);
+    await tester.tap(find.text('bob'));
+    await tester.pumpAndSettle();
+    expect(actions, contains('select'));
+    expect(find.text('Новый разговор'), findsNothing);
+    expect(find.byKey(const Key('message-field')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     c.dispose();

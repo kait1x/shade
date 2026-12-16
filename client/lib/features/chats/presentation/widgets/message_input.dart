@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shade/core/data/shade_drafts.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shade/core/services/message_image.dart';
@@ -14,6 +15,7 @@ class MessageInput extends StatefulWidget {
   final VoidCallback? onShareLocation;
   final VoidCallback? onTyping;
   final VoidCallback? onStopTyping;
+  final ShadeDraftBinding? draft;
   const MessageInput(
       {super.key,
       required this.onSend,
@@ -22,41 +24,94 @@ class MessageInput extends StatefulWidget {
       this.onVoiceRecord,
       this.onShareLocation,
       this.onTyping,
-      this.onStopTyping});
+      this.onStopTyping,
+      this.draft});
   @override
   State<MessageInput> createState() => _MessageInputState();
 }
 
 class _MessageInputState extends State<MessageInput> {
-  final _controller = TextEditingController();
+  late final TextEditingController _controller;
   final _focusNode = FocusNode();
   bool _hasText = false;
   bool _sending = false;
   bool _picking = false;
   Timer? _stopTypingTimer;
   DateTime? _lastTyping;
+  late String _lastText;
+  bool _restoring = false;
+  bool _draftSending = false;
+  bool get _sendInProgress {
+    final binding = widget.draft;
+    return _sending || (binding != null && binding.store.sending(binding.peer));
+  }
+
   @override
   void initState() {
     super.initState();
-    _controller.addListener(() {
-      final hasText = _controller.text.trim().isNotEmpty;
-      if (hasText != _hasText) setState(() => _hasText = hasText);
-      if (hasText) {
-        if (_lastTyping == null ||
-            DateTime.now().difference(_lastTyping!) >
-                const Duration(seconds: 2)) {
-          widget.onTyping?.call();
-          _lastTyping = DateTime.now();
-        }
-        _stopTypingTimer?.cancel();
-        _stopTypingTimer = Timer(
-            const Duration(seconds: 2), () => widget.onStopTyping?.call());
-      } else {
-        _stopTypingTimer?.cancel();
-        widget.onStopTyping?.call();
-      }
-    });
+    final binding = widget.draft;
+    _lastText = binding == null ? '' : binding.store.textFor(binding.peer);
+    _hasText = _lastText.trim().isNotEmpty;
+    _draftSending = binding != null && binding.store.sending(binding.peer);
+    _controller = TextEditingController(text: _lastText)
+      ..addListener(_textChanged);
+    binding?.store.addListener(_draftChanged);
     _focusNode.addListener(_focusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant MessageInput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.draft != widget.draft) {
+      oldWidget.draft?.store.removeListener(_draftChanged);
+      widget.draft?.store.addListener(_draftChanged);
+      _stopTypingTimer?.cancel();
+      _lastTyping = null;
+      _draftChanged();
+    }
+  }
+
+  void _draftChanged() {
+    final binding = widget.draft;
+    final text = binding == null ? '' : binding.store.textFor(binding.peer);
+    final sending = binding != null && binding.store.sending(binding.peer);
+    final statusChanged = sending != _draftSending;
+    _draftSending = sending;
+    if (_controller.text != text) {
+      _restoring = true;
+      _controller.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      _restoring = false;
+    }
+    if (statusChanged && mounted) setState(() {});
+  }
+
+  void _textChanged() {
+    final text = _controller.text;
+    if (text == _lastText)
+      return; // Caret and selection changes are not typing.
+    _lastText = text;
+    final hasText = text.trim().isNotEmpty;
+    if (hasText != _hasText) setState(() => _hasText = hasText);
+    if (_restoring) return;
+    final binding = widget.draft;
+    if (binding != null) binding.store.write(binding.peer, text);
+    if (hasText) {
+      if (_lastTyping == null ||
+          DateTime.now().difference(_lastTyping!) >
+              const Duration(seconds: 2)) {
+        widget.onTyping?.call();
+        _lastTyping = DateTime.now();
+      }
+      _stopTypingTimer?.cancel();
+      _stopTypingTimer =
+          Timer(const Duration(seconds: 2), () => widget.onStopTyping?.call());
+    } else {
+      _stopTypingTimer?.cancel();
+      widget.onStopTyping?.call();
+    }
   }
 
   void _focusChanged() {
@@ -65,6 +120,7 @@ class _MessageInputState extends State<MessageInput> {
 
   @override
   void dispose() {
+    widget.draft?.store.removeListener(_draftChanged);
     _focusNode.removeListener(_focusChanged);
     _controller.dispose();
     _focusNode.dispose();
@@ -74,15 +130,21 @@ class _MessageInputState extends State<MessageInput> {
 
   Future<void> _handleSend() async {
     final text = _controller.text.trim();
-    if (text.isEmpty || _sending || _picking) return;
+    if (text.isEmpty || _sendInProgress || _picking) return;
+    final binding = widget.draft;
+    final attempt =
+        binding == null ? null : binding.store.beginSend(binding.peer);
+    if (binding != null && attempt == null) return;
     setState(() => _sending = true);
     final original = _controller.text;
+    var accepted = false;
     try {
       await widget.onSend(text);
-      if (!mounted) return;
+      accepted = true;
+      if (!mounted || widget.draft != binding) return;
       ShadeMotion.selection(context);
       // Do not erase edits made while encryption/storage was in progress.
-      if (_controller.text == original) _controller.clear();
+      if (binding == null && _controller.text == original) _controller.clear();
       _focusNode.requestFocus();
     } catch (_) {
       if (mounted) {
@@ -91,12 +153,15 @@ class _MessageInputState extends State<MessageInput> {
                 'Не удалось отправить. Текст сохранён — попробуйте ещё раз.')));
       }
     } finally {
+      if (binding != null && attempt != null) {
+        binding.store.endSend(attempt, accepted: accepted);
+      }
       if (mounted) setState(() => _sending = false);
     }
   }
 
   Future<void> _pickImage() async {
-    if (_picking || _sending) return;
+    if (_picking || _sendInProgress) return;
     final source = await showModalBottomSheet<ImageSource>(
         context: context,
         sheetAnimationStyle: ShadeMotion.sheet(context),
@@ -204,7 +269,40 @@ class _MessageInputState extends State<MessageInput> {
 
   @override
   Widget build(BuildContext context) {
-    final active = _hasText && !_sending && !_picking;
+    final busy = _sendInProgress || _picking;
+    final active = _hasText && !busy;
+    final voice = widget.onVoiceRecord != null && !_hasText && !busy;
+    final face = SizedBox.square(
+      key: ValueKey(voice
+          ? 'voice'
+          : busy
+              ? 'busy'
+              : 'send'),
+      dimension: 32,
+      child: voice
+          ? Icon(Icons.mic_none_rounded,
+              size: 21, color: context.shadeColor(ShadeColors.textPrimary))
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: context.shadeColor(active
+                    ? ShadeColors.textPrimary
+                    : ShadeColors.surfaceElevated),
+              ),
+              child: Center(
+                child: busy
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: ShadeLoadingIndicator(strokeWidth: 2),
+                      )
+                    : Icon(Icons.arrow_upward_rounded,
+                        size: 20,
+                        color: context.shadeColor(active
+                            ? ShadeColors.black
+                            : ShadeColors.textMuted)),
+              ),
+            ),
+    );
     return ColoredBox(
       color: context.shadeColor(ShadeColors.black),
       child: SafeArea(
@@ -217,7 +315,7 @@ class _MessageInputState extends State<MessageInput> {
                 tooltip: 'Прикрепить фото',
                 constraints:
                     const BoxConstraints.tightFor(width: 48, height: 48),
-                onPressed: _picking || _sending ? null : _pickImage,
+                onPressed: busy ? null : _pickImage,
                 icon: const Icon(Icons.add_rounded, size: 25),
               ),
             Expanded(
@@ -259,46 +357,38 @@ class _MessageInputState extends State<MessageInput> {
                     ),
                     onSubmitted: (_) => _handleSend(),
                   )),
-                  if (widget.onVoiceRecord != null && !_hasText)
-                    IconButton(
-                      constraints:
-                          const BoxConstraints.tightFor(width: 46, height: 46),
-                      tooltip: 'Голосовое сообщение',
-                      onPressed:
-                          _picking || _sending ? null : widget.onVoiceRecord,
-                      icon: const Icon(Icons.mic_none_rounded, size: 21),
-                    )
-                  else
-                    IconButton(
-                      key: const Key('send-message'),
-                      tooltip: 'Отправить',
-                      constraints:
-                          const BoxConstraints.tightFor(width: 46, height: 46),
-                      padding: const EdgeInsets.all(6),
-                      onPressed: active ? _handleSend : null,
-                      icon: DecoratedBox(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: context.shadeColor(active
-                              ? ShadeColors.textPrimary
-                              : ShadeColors.surfaceElevated),
-                        ),
-                        child: SizedBox.square(
-                            dimension: 32,
-                            child: Center(
-                              child: _sending || _picking
-                                  ? const SizedBox.square(
-                                      dimension: 16,
-                                      child:
-                                          ShadeLoadingIndicator(strokeWidth: 2))
-                                  : Icon(Icons.arrow_upward_rounded,
-                                      size: 20,
-                                      color: context.shadeColor(active
-                                          ? ShadeColors.black
-                                          : ShadeColors.textMuted)),
-                            )),
-                      ),
-                    ),
+                  // Only the glyph changes. Focus, touch target and the
+                  // currently exposed Voice/Send action never crossfade.
+                  IconButton(
+                    key: const Key('send-message'),
+                    tooltip: voice ? 'Голосовое сообщение' : 'Отправить',
+                    constraints:
+                        const BoxConstraints.tightFor(width: 46, height: 46),
+                    padding: const EdgeInsets.all(6),
+                    onPressed: voice
+                        ? widget.onVoiceRecord
+                        : active
+                            ? _handleSend
+                            : null,
+                    icon: MediaQuery.disableAnimationsOf(context)
+                        ? face
+                        : AnimatedSwitcher(
+                            key: const Key('composer-action-motion'),
+                            duration: ShadeMotion.duration(context, 180),
+                            reverseDuration: ShadeMotion.duration(context, 120),
+                            switchInCurve: Curves.easeOutCubic,
+                            transitionBuilder: (child, progress) =>
+                                FadeTransition(
+                              opacity: progress,
+                              child: ScaleTransition(
+                                scale:
+                                    progress.drive(Tween(begin: .82, end: 1.0)),
+                                child: child,
+                              ),
+                            ),
+                            child: face,
+                          ),
+                  ),
                 ]),
               ),
             ),

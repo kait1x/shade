@@ -651,19 +651,11 @@ CustomTransitionPage<void> _v2Page(
     CustomTransitionPage<void>(
         key: state.pageKey,
         child: child,
-        transitionDuration: ShadeMotion.duration(context, 220),
+        transitionDuration: ShadeMotion.duration(
+            context, ShadeMotion.screenDuration.inMilliseconds),
         reverseTransitionDuration: ShadeMotion.duration(context, 180),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          if (MediaQuery.disableAnimationsOf(context)) return child;
-          final curve = animation.drive(CurveTween(curve: Curves.easeOutCubic));
-          return FadeTransition(
-              opacity: curve,
-              child: SlideTransition(
-                  position:
-                      Tween(begin: const Offset(.035, 0), end: Offset.zero)
-                          .animate(curve),
-                  child: child));
-        });
+        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+            ShadeMotion.screen(context, animation, child, lateral: true));
 
 class _V2RouterRefresh extends ChangeNotifier {
   _V2RouterRefresh(Ref ref) {

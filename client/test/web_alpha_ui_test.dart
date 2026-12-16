@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
+import 'package:shade/core/widgets/shade_avatar_frame_picker.dart';
 import 'package:shade/core/widgets/shade_tab_dock.dart';
 import 'package:shade/features/stickers/aluminium.dart';
 import 'package:shade/features/chats/presentation/widgets/voice_waveform.dart';
@@ -796,7 +797,7 @@ void main() {
     c.dispose();
   });
 
-  testWidgets('Alpha avatar editor saves frame through the profile adapter',
+  testWidgets('Alpha profile previews and saves only the selected frame inline',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -830,30 +831,28 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Редактировать профиль'));
     await tester.pumpAndSettle();
-    expect(find.text('Изменить аватар'), findsOneWidget);
-    expect(find.text('Изменить имя'), findsOneWidget);
+    expect(find.byKey(const Key('shade-profile-name-field')), findsOneWidget);
 
-    expect(find.byTooltip('Настройки'), findsOneWidget);
-    await tester.tap(find.text('Изменить аватар'));
+    expect(find.byTooltip('Настройки'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('shade-profile-editor-frames')));
     await tester.pumpAndSettle();
-    expect(find.text('Ваш образ в Shade'), findsOneWidget);
-    await tester.tap(find.text('Silver'));
+    expect(find.byType(ShadeAvatarFramePicker), findsOneWidget);
+    expect(find.text('Выбрать рамку'), findsNothing);
+    expect(find.text('Lock Circuit').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Lock Circuit'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Сохранить'));
+    final saves = actions.where((entry) => entry['action'] == 'profile.save');
+    expect(saves, isEmpty);
+    await tester.tap(find.byKey(const Key('shade-profile-editor-save')));
     await tester.pumpAndSettle();
-    final save =
-        actions.lastWhere((entry) => entry['action'] == 'profile.save');
-    final payload = save['payload'] as Map;
-    expect(payload['frame'], 'silver');
-    expect(payload.containsKey('avatar'), false);
-    // The editor closes after a successful save.
-    expect(find.text('Ваш образ в Shade'), findsNothing);
+    expect(saves.single['payload'], {'frame': 'lockCircuit'});
+    expect(find.byType(ShadeAvatarFramePicker), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     c.dispose();
   });
 
-  testWidgets('Alpha profile rename saves displayName via dialog',
+  testWidgets('Alpha profile rename previews and saves displayName inline',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -884,19 +883,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Редактировать профиль'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Изменить имя'));
+    final field = find.byKey(const Key('shade-profile-name-field'));
+    expect(tester.widget<TextField>(field).controller!.text, 'Старое Имя');
+    await tester.enterText(field, 'Новое Имя');
     await tester.pumpAndSettle();
-    expect(find.text('Отображаемое имя'), findsOneWidget);
-    await tester.enterText(
-        find.descendant(
-            of: find.byType(AlertDialog), matching: find.byType(TextField)),
-        'Новое Имя');
-    await tester.tap(find.text('Сохранить'));
+    final preview = find.byKey(const Key('shade-profile-editor-preview-name'));
+    expect(tester.widget<Text>(preview).data, 'Новое Имя');
+    final saves = actions.where((entry) => entry['action'] == 'profile.save');
+    expect(saves, isEmpty);
+    await tester.tap(find.byKey(const Key('shade-profile-editor-save')));
     await tester.pumpAndSettle();
-    final save =
-        actions.lastWhere((entry) => entry['action'] == 'profile.save');
-    expect((save['payload'] as Map)['displayName'], 'Новое Имя');
-    expect(find.text('Отображаемое имя'), findsNothing);
+    expect(saves.single['payload'], {'displayName': 'Новое Имя'});
+    expect(field, findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     c.dispose();
@@ -933,6 +931,8 @@ void main() {
     await tester.tap(find.text('Профиль'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Редактировать профиль'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('shade-profile-editor-photo')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Изменить аватар'));
     await tester.pumpAndSettle();
@@ -978,6 +978,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Редактировать профиль'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('shade-profile-editor-photo')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Изменить аватар'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Выбрать фото'));
@@ -997,7 +999,7 @@ void main() {
     c.dispose();
   });
 
-  testWidgets('Alpha profile name dialog round-trips the adapter',
+  testWidgets('Alpha profile can add a missing name through the adapter',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -1025,10 +1027,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Редактировать профиль'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Изменить имя'));
+    final name = find.byKey(const Key('shade-profile-name-field'));
+    await tester.enterText(name, 'Алиса');
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Алиса');
-    await tester.tap(find.text('Сохранить'));
+    await tester.tap(find.byKey(const Key('shade-profile-editor-save')));
     await tester.pumpAndSettle();
     final save =
         actions.lastWhere((entry) => entry['action'] == 'profile.save');

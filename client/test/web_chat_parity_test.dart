@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shade/core/widgets/avatar_view.dart';
 import 'package:shade/core/widgets/shade_chat_list.dart';
+import 'package:shade/core/widgets/shade_new_chat.dart';
+import 'package:shade/core/widgets/shade_avatar_frame_picker.dart';
 import 'package:shade/core/widgets/shade_tab_dock.dart';
 import 'package:shade/features/web/presentation/alpha_app.dart';
 import 'package:shade/features/profile/presentation/shade_social_profile.dart';
@@ -49,6 +51,11 @@ void main() {
     expect(tester.getSize(avatar), const Size.square(46));
     final scroll = find.byKey(const PageStorageKey('web-chats-scroll'));
     final button = find.byKey(const ValueKey('v2-compose'));
+    expect(find.descendant(
+        of: find.byType(SliverAppBar), matching: button), findsOneWidget);
+    expect(tester.getBottomLeft(button).dy,
+        lessThan(tester.getTopLeft(find.byKey(const Key('v2-chat-search'))).dy));
+    final initialButton = tester.getRect(button);
     expect(tester.getBottomLeft(scroll).dy,
         greaterThan(tester.getTopLeft(find.byType(ShadeTabDock)).dy));
     expect(tester.getBottomLeft(button).dy, lessThan(tester.getCenter(scroll).dy));
@@ -74,10 +81,20 @@ void main() {
     expect(tester.getBottomLeft(last).dy,
         lessThanOrEqualTo(tester.getTopLeft(find.byType(ShadeTabDock)).dy - 16));
 
+    expect(tester.getRect(button), initialButton);
+    position.jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const Key('v2-chat-search')), 'Сообщение');
     view.viewInsets = const FakeViewPadding(bottom: 240);
     await tester.pumpAndSettle();
     expect(button, findsNothing);
     expect(find.byType(ShadeTabDock), findsNothing);
+    view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Новый чат'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ShadeNewChatForm), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
@@ -288,11 +305,29 @@ void main() {
     expect(find.text('Привет из SHADE'), findsOneWidget);
     await tester.tap(find.text('Редактировать профиль'));
     await tester.pumpAndSettle();
-    expect(find.text('Изменить имя'), findsOneWidget);
-    expect(find.text('Изменить аватар'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'Новое био');
-    await tester.ensureVisible(find.text('Сохранить'));
-    await tester.tap(find.text('Сохранить'));
+    expect(find.byKey(const Key('shade-profile-name-field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('shade-profile-editor-sections')), findsOneWidget);
+    final bioTab = find.byKey(const ValueKey('shade-profile-editor-bio'));
+    final framesTab = find.byKey(const ValueKey('shade-profile-editor-frames'));
+    final bioField = find.byKey(const ValueKey('shade-profile-bio-field'));
+    await tester.ensureVisible(bioTab);
+    await tester.tap(bioTab);
+    await tester.pumpAndSettle();
+    await tester.enterText(bioField, 'Новое био');
+    await tester.pumpAndSettle();
+    final liveBio = find.byKey(const ValueKey('shade-profile-editor-preview-bio'));
+    expect(tester.widget<Text>(liveBio).data, 'Новое био');
+    await tester.ensureVisible(framesTab);
+    await tester.tap(framesTab);
+    await tester.pumpAndSettle();
+    expect(find.byType(ShadeAvatarFramePicker), findsOneWidget);
+    expect(find.text('Выбрать рамку'), findsNothing);
+    expect(bioField, findsNothing);
+    await tester.ensureVisible(bioTab);
+    await tester.tap(bioTab);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(bioField).controller!.text, 'Новое био');
+    await tester.tap(find.byKey(const Key('shade-profile-editor-save')));
     await tester.pumpAndSettle();
     expect(find.text('Новое био'), findsOneWidget);
     expect(

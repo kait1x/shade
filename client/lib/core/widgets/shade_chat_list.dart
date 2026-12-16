@@ -77,84 +77,99 @@ class ShadeChatsHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final duration = ShadeMotion.duration(context, 200);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 7, 18, 14),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Сообщения',
-            style: TextStyle(
-                fontSize: 25,
-                height: 1.12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -.55)),
-        const SizedBox(height: 12),
-        _searchField(context, duration),
-      ]),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+      child: _searchField(context, duration),
     );
   }
 
   Widget _searchField(BuildContext context, Duration duration) {
-    final radius = BorderRadius.circular(11);
+    final radius = BorderRadius.circular(12);
     return ShadeFrosted(
-        radius: 13,
-        blur: true,
-        filterBackdrop: false,
-        child: ListenableBuilder(
-          listenable: focusNode,
-          builder: (context, child) => AnimatedContainer(
-            duration: duration,
-            curve: Curves.easeOutCubic,
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              border: Border.all(
-                color: focusNode.hasFocus
-                    ? context.shadeAccent.withValues(alpha: .64)
-                    : Colors.transparent,
-              ),
-            ),
-            child: child,
+      radius: 13,
+      blur: true,
+      filterBackdrop: false,
+      child: ListenableBuilder(
+      listenable: focusNode,
+      builder: (context, child) => AnimatedContainer(
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(
+            color: focusNode.hasFocus
+                ? context.shadeAccent.withValues(alpha: .64)
+                : Colors.transparent,
           ),
-          child: TextField(
-            key: const Key('v2-chat-search'),
-            controller: controller,
-            focusNode: focusNode,
-            onChanged: onQueryChanged,
-            textInputAction: TextInputAction.search,
-            style: TextStyle(
-                fontSize: 14,
-                color: context.shadeColor(ShadeColors.textPrimary)),
-            decoration: InputDecoration(
-              hintText: 'Поиск в переписках',
-              hintStyle: TextStyle(
-                  color: context.shadeColor(ShadeColors.textSecondary)),
-              filled: false,
-              isDense: true,
-              prefixIcon: Icon(Icons.search_rounded,
-                  size: 18,
-                  color: context.shadeColor(ShadeColors.textSecondary)),
-              prefixIconConstraints: const BoxConstraints(minWidth: 40),
-              contentPadding:
-                  const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              suffixIconConstraints: const BoxConstraints(),
-              suffixIcon: ValueListenableBuilder<TextEditingValue>(
-                valueListenable: controller,
-                builder: (context, value, _) => value.text.isEmpty
+        ),
+        child: child,
+      ),
+      child: TextField(
+        key: const Key('v2-chat-search'),
+        controller: controller,
+        focusNode: focusNode,
+        onChanged: onQueryChanged,
+        textInputAction: TextInputAction.search,
+        style: TextStyle(
+            fontSize: 14, color: context.shadeColor(ShadeColors.textPrimary)),
+        decoration: InputDecoration(
+          hintText: 'Поиск в переписках',
+          hintStyle:
+              TextStyle(color: context.shadeColor(ShadeColors.textSecondary)),
+          filled: false,
+          isDense: true,
+          prefixIcon: ListenableBuilder(
+            listenable: Listenable.merge([focusNode, controller]),
+            builder: (context, _) {
+              final filtering =
+                  focusNode.hasFocus || controller.text.isNotEmpty;
+              return _ChatSignal(
+                child: filtering
+                    ? IconButton(
+                        tooltip: 'Выйти из поиска',
+                        icon: Icon(Icons.arrow_back_rounded,
+                            size: 20,
+                            color: context.shadeColor(ShadeColors.textPrimary)),
+                        onPressed: () {
+                          focusNode.unfocus();
+                          if (controller.text.isNotEmpty) _clear();
+                        },
+                      )
+                    : Icon(Icons.search_rounded,
+                        size: 20,
+                        color: context.shadeColor(ShadeColors.textSecondary)),
+              );
+            },
+          ),
+          prefixIconConstraints:
+              const BoxConstraints.tightFor(width: 48, height: 48),
+          contentPadding:
+              const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          suffixIconConstraints: const BoxConstraints(),
+          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) => _ChatSignal(
+                child: value.text.isEmpty
                     ? const SizedBox.shrink()
                     : IconButton(
                         tooltip: 'Очистить поиск',
-                        constraints:
-                            const BoxConstraints(minWidth: 40, minHeight: 38),
+                        constraints: const BoxConstraints.tightFor(
+                            width: 48, height: 48),
                         icon: const Icon(Icons.close_rounded, size: 18),
-                        onPressed: () {
-                          controller.clear();
-                          onQueryChanged('');
-                        },
-                      ),
-              ),
-            ),
+                        onPressed: _clear,
+                      )),
           ),
-        ));
+        ),
+      ),
+      ),
+    );
+  }
+
+  void _clear() {
+    controller.clear();
+    onQueryChanged('');
   }
 }
 
@@ -273,6 +288,36 @@ class ShadeComposeButton extends StatelessWidget {
   }
 }
 
+/// Animate only a changed glyph or counter, never the first frame of a
+/// recycled row. Remove old labels immediately from paint and semantics.
+class _ChatSignal extends StatelessWidget {
+  const _ChatSignal({required this.child});
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = ShadeMotion.duration(context, 180);
+    if (duration == Duration.zero) return child ?? const SizedBox.shrink();
+    return AnimatedSwitcher(
+      duration: duration,
+      reverseDuration: Duration.zero,
+      switchInCurve: Curves.easeOutCubic,
+      layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
+      transitionBuilder: _reveal,
+      child: child,
+    );
+  }
+
+  static Widget _reveal(Widget child, Animation<double> animation) =>
+      FadeTransition(
+        opacity: animation.drive(Tween(begin: .5, end: 1.0)),
+        child: ScaleTransition(
+          scale: animation.drive(Tween(begin: .78, end: 1.0)),
+          child: child,
+        ),
+      );
+}
+
 class ShadeChatRow extends StatelessWidget {
   static const avatarSize = 46.0;
 
@@ -326,7 +371,9 @@ class ShadeChatRow extends StatelessWidget {
       'image' => Icons.photo_outlined,
       _ => null,
     };
+    final count = unreadCount > 99 ? '99+' : '$unreadCount';
     return Material(
+      animationDuration: ShadeMotion.duration(context, 180),
       color: selected
           ? context.shadeColor(ShadeColors.surfaceElevated)
           : Colors.transparent,
@@ -382,23 +429,28 @@ class ShadeChatRow extends StatelessWidget {
                                   child: ShadeConnectionBadge(value: value),
                                 ),
                             ])),
-                            if (pinned || favorite)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 5),
-                                child: Icon(
-                                    pinned
-                                        ? Icons.push_pin_outlined
-                                        : Icons.star_border_rounded,
-                                    semanticLabel:
-                                        pinned ? 'Закреплён' : 'Избранный чат',
-                                    size: 13,
-                                    color: context
-                                        .shadeColor(ShadeColors.textMuted)),
-                              ),
+                            _ChatSignal(
+                                child: pinned || favorite
+                                    ? Padding(
+                                        key: ValueKey(pinned),
+                                        padding:
+                                            const EdgeInsets.only(right: 5),
+                                        child: Icon(
+                                            pinned
+                                                ? Icons.push_pin_outlined
+                                                : Icons.star_border_rounded,
+                                            semanticLabel: pinned
+                                                ? 'Закреплён'
+                                                : 'Избранный чат',
+                                            size: 15,
+                                            color: context.shadeColor(
+                                                ShadeColors.textMuted)),
+                                      )
+                                    : null),
                             if (sentAt != null) ...[
                               const SizedBox(width: 6),
                               if (statusIcon != null) ...[
-                                statusIcon,
+                                _ChatSignal(child: statusIcon),
                                 const SizedBox(width: 4)
                               ],
                               Tooltip(
@@ -408,7 +460,7 @@ class ShadeChatRow extends StatelessWidget {
                                   _formatTime(context, sentAt),
                                   maxLines: 1,
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     color: context
                                         .shadeColor(ShadeColors.textMuted),
                                     fontFeatures: const [
@@ -448,7 +500,7 @@ class ShadeChatRow extends StatelessWidget {
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
-                                                  fontSize: 13,
+                                                  fontSize: 14,
                                                   color: mediaIcon != null
                                                       ? accent
                                                       : context.shadeColor(unread
@@ -457,21 +509,32 @@ class ShadeChatRow extends StatelessWidget {
                                                           : ShadeColors
                                                               .textSecondary)))),
                                     ]))),
-                            if (unread)
-                              Padding(
-                                padding: const EdgeInsets.only(left: 8),
-                                child: Badge(
-                                  backgroundColor: const Color(0xFFBBC1CA),
-                                  textColor: const Color(0xFF22262C),
-                                  textStyle: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700),
-                                  label: Text(
-                                      unreadCount > 99 ? '99+' : '$unreadCount',
-                                      semanticsLabel:
-                                          '$unreadCount непрочитанных'),
-                                ),
-                              ),
+                            _ChatSignal(
+                                child: unread
+                                    ? Padding(
+                                        key: ValueKey(count),
+                                        padding: const EdgeInsets.only(left: 8),
+                                        child: Badge(
+                                          largeSize: 19,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 6),
+                                          backgroundColor: context.shadeColor(
+                                              ShadeColors.textPrimary),
+                                          textColor: context.shadeColor(
+                                              ShadeColors.chatListCanvas),
+                                          textStyle: const TextStyle(
+                                              fontFamily: 'Roboto',
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              fontFeatures: [
+                                                FontFeature.tabularFigures()
+                                              ]),
+                                          label: Text(count,
+                                              semanticsLabel:
+                                                  '$unreadCount непрочитанных'),
+                                        ),
+                                      )
+                                    : null),
                           ]),
                         ],
                       ))),
@@ -491,6 +554,12 @@ class ShadeChatRow extends StatelessWidget {
         row.localToGlobal(Offset(row.size.width - 18, row.size.height)));
     final action = await showMenu<ShadeChatAction>(
       context: context,
+      popUpAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : ShadeMotion.sheet(context),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: context.shadeColor(ShadeColors.greyBorder))),
       color: context.shadeColor(ShadeColors.surfaceElevated),
       position: RelativeRect.fromSize(origin & Size.zero, overlay.size),
       items: [
@@ -520,6 +589,7 @@ class ShadeChatRow extends StatelessWidget {
     };
     if (icon == null) return null;
     return Tooltip(
+        key: ValueKey(status),
         message: label,
         child: Icon(icon,
             size: 14,
@@ -557,16 +627,34 @@ class _ChatMediaPreview extends StatefulWidget {
 }
 
 class _ChatMediaPreviewState extends State<_ChatMediaPreview> {
-  late final Future<Uint8List?>? thumbnail =
-      widget.load == null ? null : Future.microtask(_loadThumbnail);
+  Future<Uint8List?>? thumbnail;
 
-  Future<Uint8List?> _loadThumbnail() async {
-    try {
-      final bytes = await widget.load!();
-      return mounted && bytes != null && bytes.isNotEmpty ? bytes : null;
-    } catch (_) {
-      return null;
-    }
+  @override
+  void initState() {
+    super.initState();
+    _ensureThumbnail();
+  }
+
+  @override
+  void didUpdateWidget(_ChatMediaPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _ensureThumbnail();
+  }
+
+  void _ensureThumbnail() {
+    // The row may first be laid out offstage, without a loader. Retain the
+    // same request on return; a changed thumbnailKey creates a new state.
+    final load = widget.load;
+    if (load == null) return;
+    thumbnail ??= Future.microtask(() async {
+      if (!mounted) return null;
+      try {
+        final bytes = await load();
+        return mounted && bytes != null && bytes.isNotEmpty ? bytes : null;
+      } catch (_) {
+        return null;
+      }
+    });
   }
 
   @override

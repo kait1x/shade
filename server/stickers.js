@@ -1,6 +1,6 @@
 'use strict';
 const { randomUUID, createHash } = require('node:crypto');
-const { normalizeAvatar, avatarFields, avatarOwner } = require('./avatars');
+const { normalizeAvatar, avatarFields, avatarOwner, isAvatarFrame } = require('./avatars');
 const avatarLimit = require('express-rate-limit')({windowMs:60000,max:20,
   keyGenerator:req=>req.auth.username,standardHeaders:true,legacyHeaders:false,
   validate:{xForwardedForHeader:false},
@@ -80,7 +80,7 @@ function installStickers(app, auth, users, initial, persist, avatarChanged = () 
   async function commitAvatar(name,input) {
       if (Object.keys(input).some(k=>!['image','frame','revision','uploadId'].includes(k)) ||
           !Number.isSafeInteger(input.revision) || input.revision<0 ||
-          !['none','minimal','silver','graphite'].includes(input.frame) ||
+          !isAvatarFrame(input.frame) ||
           (input.uploadId!==undefined && !validUploadId(input.uploadId))) reject(400,'Некорректные настройки аватара');
       const digest=createHash('sha256').update(JSON.stringify([input.image,input.image===undefined,input.frame,input.revision])).digest('hex');
       const image=await normalizeAvatar(input.image);
@@ -116,7 +116,7 @@ function installStickers(app, auth, users, initial, persist, avatarChanged = () 
           !Number.isSafeInteger(total) || total<1 || total>699052 ||
           typeof chunk!=='string' || chunk.length<1 || chunk.length>65536 || !/^[A-Za-z0-9+/=]+$/.test(chunk) ||
           offset+chunk.length>total || !Number.isSafeInteger(revision) || revision<0 ||
-          !['none','minimal','silver','graphite'].includes(frame)) reject(400,'Некорректная часть аватара');
+          !isAvatarFrame(frame)) reject(400,'Некорректная часть аватара');
       const name=req.auth.username,user=users.get(name);
       if(!user) reject(404,'Пользователь не найден');
       res.set('Cache-Control','no-store');

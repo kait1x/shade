@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:shade/core/theme/shade_theme.dart';
 import 'shade_motion.dart';
@@ -185,11 +186,14 @@ class ShadeProfileSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: context.shadeColor(ShadeColors.textSecondary))),
+        child: Semantics(
+          header: true,
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: context.shadeColor(ShadeColors.textSecondary))),
+        ),
       );
 }
 
@@ -202,8 +206,9 @@ class ShadeProfileCard extends StatelessWidget {
   Widget build(BuildContext context) => Material(
         color: context.shadeColor(ShadeColors.surfaceCard),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: context.shadeColor(ShadeColors.greyBorder)),
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+              width: .5, color: context.shadeColor(ShadeColors.greyBorder)),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(children: [
@@ -216,5 +221,169 @@ class ShadeProfileCard extends StatelessWidget {
             children[i],
           ],
         ]),
+      );
+}
+
+/// Settings are pushed on Android and mounted over the current tab on web.
+/// This shared view keeps their geometry, navigation and safe areas identical.
+class ShadeSettingsView extends StatelessWidget {
+  const ShadeSettingsView({
+    super.key,
+    required this.onBack,
+    required this.children,
+    this.backTooltip,
+  });
+
+  final VoidCallback onBack;
+  final String? backTooltip;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        bottom: false,
+        child: CustomScrollView(
+          slivers: [
+            SliverAppBar(
+              pinned: true,
+              primary: false,
+              toolbarHeight: 56,
+              titleSpacing: 0,
+              leading: IconButton(
+                tooltip: backTooltip ??
+                    MaterialLocalizations.of(context).backButtonTooltip,
+                onPressed: onBack,
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              title: const Text('Настройки'),
+            ),
+            SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 660),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                        20, 8, 20, 32 + MediaQuery.paddingOf(context).bottom),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const ShadeProfileCard(
+                            children: [ShadeAppearanceTile()]),
+                        ...children,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+class ShadeSettingsGroup extends StatelessWidget {
+  const ShadeSettingsGroup(this.label, {super.key, required this.children});
+
+  final String label;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ShadeProfileSection(label),
+            const SizedBox(height: 8),
+            ShadeProfileCard(children: children),
+          ],
+        ),
+      );
+}
+
+class ShadeAccountInfo extends StatelessWidget {
+  const ShadeAccountInfo({
+    super.key,
+    required this.handle,
+    required this.aliases,
+    required this.email,
+    required this.deviceDescription,
+  });
+
+  final String? handle, email;
+  final List<String> aliases;
+  final String deviceDescription;
+
+  @override
+  Widget build(BuildContext context) {
+    final tag = handle == null ? 'Публичный ник не назначен' : '@$handle';
+    return ShadeSettingsGroup('Информация', children: [
+      ListTile(
+        leading: const Icon(Icons.alternate_email_rounded),
+        title: Text(tag),
+        subtitle: aliases.isEmpty
+            ? const Text('Имя пользователя')
+            : SelectableText(
+                'Также ${aliases.map((name) => '@$name').join(', ')}'),
+        onTap: handle == null
+            ? null
+            : () async {
+                var copied = true;
+                try {
+                  await Clipboard.setData(ClipboardData(text: tag));
+                } catch (_) {
+                  copied = false;
+                }
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(copied
+                        ? 'Имя пользователя скопировано'
+                        : 'Не удалось скопировать имя пользователя'),
+                  ));
+                }
+              },
+      ),
+      if (email?.isNotEmpty == true)
+        ListTile(
+          leading: const Icon(Icons.mail_outline_rounded),
+          title: Text(email!, style: const TextStyle(fontSize: 15)),
+          subtitle: const Text('Google-аккаунт'),
+        ),
+      ListTile(
+        leading: const Icon(Icons.smartphone_rounded),
+        title: const Text('Это устройство'),
+        subtitle: Text(deviceDescription),
+      ),
+    ]);
+  }
+}
+
+class ShadeSecurityTile extends StatelessWidget {
+  const ShadeSecurityTile({
+    super.key,
+    required this.icon,
+    required this.preview,
+    required this.onTap,
+  });
+
+  final Widget icon;
+  final String preview;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ShadeTapScale(
+        child: ListTile(
+          leading: icon,
+          title: const Text('Код безопасности',
+              style: TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text(preview,
+              style: TextStyle(
+                color: context.shadeColor(ShadeColors.textSecondary),
+                fontSize: 12,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                letterSpacing: .5,
+              )),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: onTap,
+        ),
       );
 }

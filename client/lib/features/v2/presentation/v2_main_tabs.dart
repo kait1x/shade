@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shade/core/widgets/shade_motion.dart';
 import 'package:shade/core/widgets/shade_tab_dock.dart';
 
 class V2MainTabs extends StatelessWidget {
@@ -18,7 +19,7 @@ class V2MainTabs extends StatelessWidget {
       child: Scaffold(
         extendBody: true,
         resizeToAvoidBottomInset: false,
-        body: navigation,
+        body: ShadeScreenEntrance(activation: index, child: navigation),
         bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
             ? null
             : ShadeTabDock(
