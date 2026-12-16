@@ -138,14 +138,44 @@ dialog button:hover { border-color:var(--text-3); }
 dialog .btn { margin-top:12px; }
 dialog [hidden] { display:none; }
 dialog audio { width:100%; margin:12px 0 0; }
-.voice-meter { display:flex; align-items:center; gap:9px; margin:12px 0; font-variant-numeric:tabular-nums; }
+/* Recorder, not the player or the other dialogs. A truthful one-minute track. */
+.shade-record-dialog[open] { animation:shade-record-appear 180ms ease-out both; }
+@keyframes shade-record-appear { from { opacity:0; transform:translateY(7px); } }
+.voice-meter {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:9px; margin:12px 0; padding:14px; border:1px solid var(--border);
+  border-radius:16px; background:var(--surface-elevated);
+  font-size:13px; font-variant-numeric:tabular-nums; transition:border-color 180ms ease-out;
+}
+.voice-meter[data-recording="true"] { border-color:color-mix(in srgb,var(--error) 30%,transparent); }
+.voice-caption { display:flex; align-items:center; gap:8px; font-weight:650; }
+.voice-time { color:var(--text-2); white-space:nowrap; }
+.voice-progress { width:100%; overflow:hidden; border-radius:8px; background:var(--border); height:3px; }
+.voice-progress-fill {
+  display:block; height:100%; border-radius:inherit; background:var(--text-3);
+  transform:scaleX(var(--voice-progress,0));
+  transform-origin:left center; transition:transform 180ms linear,background-color 180ms ease-out;
+}
+[dir="rtl"] .voice-progress-fill { transform-origin:right center; }
+.voice-meter[data-recording="true"] .voice-progress-fill { background:var(--error); }
+.shade-record-dialog audio:not([hidden]) { animation:shade-record-appear 180ms ease-out both; }
 .location-picker { position:relative; width:100%; aspect-ratio:2; overflow:hidden; padding:0; background:var(--surface) url('/flutter-ui/assets/assets/maps/world.png') center / 100% 100% no-repeat; }
 .location-marker { pointer-events:none; position:absolute; transform:translate(-50%,-50%); width:14px; height:14px; background:#e65348; border:2px solid white; border-radius:50%; box-shadow:0 0 0 4px #e6534840; }
 .location-coordinates { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .location-coordinates label { margin-block:10px 0; }
-.voice-dot { width:9px; height:9px; border-radius:50%; background:var(--error); animation:voice-pulse 1.2s ease-in-out infinite alternate; }
-@keyframes voice-pulse { to { opacity:.45; } }
-@media (prefers-reduced-motion: reduce) { .voice-dot { animation:none; } }
+.voice-dot {
+  flex:none; width:7px; height:7px; border-radius:50%; background:var(--text-3);
+  transition:background-color 180ms ease-out;
+}
+.voice-meter[data-recording="true"] .voice-dot {
+  background:var(--error); animation:voice-pulse 1.4s ease-in-out infinite alternate;
+}
+@keyframes voice-pulse { to { opacity:.62; } }
+@media (prefers-reduced-motion: reduce) {
+  .shade-record-dialog[open], .shade-record-dialog audio:not([hidden]),
+  .voice-meter, .voice-dot, .voice-progress-fill,
+  .voice-meter[data-recording="true"] .voice-dot { animation:none; transition:none; }
+}
 code { font:13px/1.7 ui-monospace,monospace; }
 
 #notice { position:fixed; bottom:max(20px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); background:var(--surface-elevated); border:1px solid var(--text-3); border-radius:12px; padding:12px 16px; width:max-content; max-width:calc(100vw - 32px); z-index:10; display:none; overflow-wrap:anywhere; font-size:13px; }

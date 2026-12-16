@@ -2,7 +2,7 @@ name: Build Shade Web and Android
 
 on:
   push:
-    branches: [release/full-beta45]
+    branches: [build/shade-chat-beta46]
   workflow_dispatch:
     inputs:
       version:
@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 env:
-  SHADE_VERSION: ${{ inputs.version || '2.1.0-beta.45' }}
-  SHADE_BUILD_NUMBER: ${{ inputs.android_build_number || '352' }}
+  SHADE_VERSION: ${{ inputs.version || '2.1.0-beta.46' }}
+  SHADE_BUILD_NUMBER: ${{ inputs.android_build_number || '353' }}
 
 
 jobs:
@@ -69,6 +69,11 @@ jobs:
       - name: Verify relay integration regressions
         working-directory: server
         run: node --test test/avatars.test.js test/alpha-avatar-frames.test.mjs test/alpha-client-deletion.test.mjs test/alpha-delivery-reconnect.test.mjs test/alpha-storage.test.mjs
+      - name: Verify the reply fix and recording animation
+        run: |
+          flutter test --no-pub -j1 test/native_v2_ui_test.dart test/web_chat_lifecycle_test.dart --plain-name 'keeps a new quote while an earlier reply is sending'
+          flutter test --no-pub -j1 test/voice_recording_indicator_test.dart test/voice_waveform_test.dart
+          node --test ../server/test/voice-recording-ui.test.mjs
       - name: Build Web
         run: python3 tools/build_web_alpha.py
       - name: Package Web for the existing Alpha server

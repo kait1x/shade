@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
 
 import 'chat_location_map.dart';
+import 'voice_recording_indicator.dart';
 import 'voice_waveform.dart';
 
 const _media = MethodChannel('com.shade.app/chat_media');
@@ -156,6 +157,7 @@ Future<void> recordChatVoice(
   await showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    sheetAnimationStyle: ShadeMotion.sheet(context),
     builder: (_) => _VoiceSheet(send: send),
   );
 }
@@ -221,7 +223,7 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
         ..start();
       _recording = true;
       _timer = Timer.periodic(const Duration(milliseconds: 250), (_) {
-        if (_elapsed.elapsed.inSeconds >= 60) {
+        if (_elapsed.elapsed >= VoiceRecordingIndicator.limit) {
           unawaited(_finish());
         } else {
           setState(() {});
@@ -277,41 +279,77 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Голосовое сообщение',
-                    style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 8),
-                if (_error != null) Text(_error!),
-                if (_clip != null) ...[
-                  NativeVoicePlayer(
+  Widget build(BuildContext context) {
+    final duration = ShadeMotion.duration(context, 180);
+    final ready = _clip != null;
+    final action = ready ? 'Отправить' : (_recording ? 'Остановить' : 'Начать запись');
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Голосовое сообщение',
+                style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            VoiceRecordingIndicator(elapsed: _elapsed.elapsed, active: _recording),
+            const SizedBox(height: 8),
+            if (_error case final error?)
+              Semantics(
+                liveRegion: true,
+                child: Text(error,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            AnimatedSize(
+              duration: duration,
+              alignment: Alignment.topCenter,
+              curve: Curves.easeOutCubic,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (ready)
+                    NativeVoicePlayer(
                       key: ObjectKey(_clip),
                       id: 'preview-${identityHashCode(_clip)}',
                       bytes: _clip!,
-                      mine: false),
+                      mine: false,
+                    ),
                   FilledButton(
-                      onPressed: _busy ? null : _send,
-                      child: const Text('Отправить')),
+                    onPressed: _busy
+                        ? null
+                        : (ready ? _send : (_recording ? _finish : _start)),
+                    child: duration == Duration.zero
+                        ? Text(action)
+                        : AnimatedSwitcher(
+                            duration: duration,
+                            layoutBuilder: (current, _) =>
+                                current ?? const SizedBox.shrink(),
+                            child: Text(action, key: ValueKey(action)),
+                          ),
+                  ),
+                  if (ready)
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                              _clip = null;
+                              _elapsed.reset();
+                            }),
+                      child: const Text('Записать заново'),
+                    ),
                   TextButton(
-                      onPressed:
-                          _busy ? null : () => setState(() => _clip = null),
-                      child: const Text('Записать заново')),
-                ] else ...[
-                  Text(_recording
-                      ? '${_time(_elapsed.elapsed.inMilliseconds)} / 1:00'
-                      : 'До 1 минуты'),
-                  FilledButton(
-                      onPressed: _busy ? null : (_recording ? _finish : _start),
-                      child: Text(_recording ? 'Остановить' : 'Начать запись')),
+                    onPressed: _busy ? null : () => Navigator.pop(context),
+                    child: Text(_recording ? 'Отменить' : 'Закрыть'),
+                  ),
                 ],
-              ]),
+              ),
+            ),
+          ],
         ),
-      );
+      ),
+    );
+  }
 }
 
 String _time(int ms) {

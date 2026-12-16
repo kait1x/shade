@@ -192,7 +192,7 @@ function openVoicePanel(title, elements, cleanup) {
   const heading = node('h2', title);
   heading.id = 'shade-voice-title';
   panel.setAttribute('aria-labelledby', heading.id);
-  const close = node('button', 'Закрыть', 'btn');
+  const close = node('button', 'Закрыть', 'btn shade-panel-close');
   close.onclick = () => panel.close();
   const hide = () => panel.close();
   window.addEventListener('pagehide', hide, { once: true });
@@ -213,9 +213,21 @@ function recordVoice(account) {
     'В этом браузере запись голоса недоступна.');
   const status = node('p', 'До 1 минуты. Сначала можно прослушать запись.');
   const meter = node('div', undefined, 'voice-meter');
+  const label = node('span', 'Лимит записи');
+  const dot = node('span', undefined, 'voice-dot');
+  dot.setAttribute('aria-hidden', 'true');
+  const caption = node('span', undefined, 'voice-caption');
+  caption.append(dot, label);
   const elapsed = node('span', '0:00');
-  meter.append(node('span', undefined, 'voice-dot'), node('span', 'Запись'), elapsed);
-  meter.hidden = true;
+  elapsed.setAttribute('role', 'timer');
+  const timing = node('span', undefined, 'voice-time');
+  timing.append(elapsed, node('span', ' / 1:00'));
+  const track = node('span', undefined, 'voice-progress');
+  track.setAttribute('aria-hidden', 'true');
+  const fill = node('span', undefined, 'voice-progress-fill');
+  track.append(fill);
+  meter.append(caption, timing, track);
+  meter.dataset.recording = 'false';
   status.setAttribute('role', 'status');
   const preview = node('audio');
   preview.controls = true;
@@ -224,11 +236,11 @@ function recordVoice(account) {
   const stop = node('button', 'Остановить запись', 'btn primary');
   const send = node('button', 'Отправить голосовое', 'btn primary');
   stop.hidden = send.hidden = true;
-  let recorder, stream, timer, ticker, clip, previewUrl;
+  let recorder, stream, timer, ticker, clip, previewUrl, updateElapsed;
   const stopTracks = () => {
     clearTimeout(timer);
     clearInterval(ticker);
-    meter.hidden = true;
+    reflectRecording(false);
     stream?.getTracks().forEach(track => track.stop());
   };
   const panel = openVoicePanel('Голосовое сообщение', [status, meter, preview, record, stop, send], () => {
@@ -236,6 +248,14 @@ function recordVoice(account) {
     stopTracks();
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   });
+  panel.classList.add('shade-record-dialog');
+  const close = panel.querySelector('.shade-panel-close');
+  function reflectRecording(active) {
+    meter.dataset.recording = String(active);
+    label.textContent = active ? 'Идёт запись'
+      : elapsed.textContent === '0:00' ? 'Лимит записи' : 'Длительность записи';
+    if (close) close.textContent = active ? 'Отменить' : 'Закрыть';
+  }
   record.onclick = async () => {
     record.disabled = true;
     status.textContent = 'Разрешите доступ к микрофону…';
@@ -256,6 +276,7 @@ function recordVoice(account) {
         status.textContent = 'Запись прервалась. Попробуйте ещё раз.';
       };
       recorder.onstop = () => {
+        updateElapsed?.();
         stopTracks();
         if (!panel.open) return;
         stop.hidden = true;
@@ -275,11 +296,13 @@ function recordVoice(account) {
       recorder.start();
       timer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 60000);
       status.textContent = '';
-      meter.hidden = false;
       const started = performance.now();
-      const updateElapsed = () => {
-        const seconds = Math.min(60, Math.floor((performance.now() - started) / 1000));
+      reflectRecording(true);
+      updateElapsed = () => {
+        const position = Math.max(0, Math.min(60000, performance.now() - started));
+        const seconds = Math.floor(position / 1000);
         elapsed.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+        fill.style.setProperty('--voice-progress', String(position / 60000));
       };
       updateElapsed();
       ticker = setInterval(updateElapsed, 250);

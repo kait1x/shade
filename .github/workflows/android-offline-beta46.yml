@@ -1,0 +1,117 @@
+name: Build unsigned Shade beta46 for offline signing
+on:
+  push:
+    branches: [build/shade-chat-beta46]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shade-beta46-offline-apk
+  cancel-in-progress: true
+
+jobs:
+  unsigned:
+    if: github.ref == 'refs/heads/build/shade-chat-beta46'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SOURCE_COMMIT: ${{ github.sha }}
+      SHADE_VERSION: 2.1.0-beta.46
+      SHADE_BUILD_NUMBER: '353'
+      ALPHA_ORIGIN: https://alpha.shadechat.ru
+    defaults:
+      run:
+        shell: bash
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require existing public OAuth configuration
+        env:
+          SHADE_GOOGLE_CLIENT_ID: '751628655814-4555unci3a0575cq32dan692lkmkq8bs.apps.googleusercontent.com'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          if ! [[ "$SHADE_GOOGLE_CLIENT_ID" =~ ^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$ ]]; then
+            echo "::error::Existing repository public SHADE_GOOGLE_CLIENT_ID is absent or not a valid OAuth client ID."
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+      - name: Build ARM64 intermediate without any signing credentials
+        env:
+          SHADE_GOOGLE_CLIENT_ID: '751628655814-4555unci3a0575cq32dan692lkmkq8bs.apps.googleusercontent.com'
+        run: |
+          set -euo pipefail
+          test ! -e android/key.properties
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          s = p.read_text()
+          begin = s.index("gradle.taskGraph.whenReady {")
+          end = s.index("\n\nandroid {", begin)
+          guard = s[begin:end]
+          assert "Release signing is not configured." in guard
+          assert s.count("gradle.taskGraph.whenReady {") == 1
+          # Runner-only change. Not accepted into tested or deployed source.
+          p.write_text(s[:begin] + s[end:])
+          PY
+          test "$(git diff --name-only --relative)" = android/app/build.gradle.kts
+          flutter pub get
+          flutter build apk --no-pub --release --target lib/main_native_v2.dart \
+            --target-platform android-arm64 --build-name "$SHADE_VERSION" \
+            --build-number "$SHADE_BUILD_NUMBER" \
+            --dart-define="ALPHA_ORIGIN=$ALPHA_ORIGIN" \
+            --dart-define="ALPHA_GOOGLE_CLIENT_ID=$SHADE_GOOGLE_CLIENT_ID"
+      - name: Verify intermediate is unsigned and record exact metadata
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          if [[ ! -s "$apk" ]]; then apk=build/app/outputs/apk/release/app-release-unsigned.apk; fi
+          test -s "$apk"
+          tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$tools_dir/apksigner" --version >/dev/null
+          if "$tools_dir/apksigner" verify "$apk"; then
+            echo '::error::Intermediate unexpectedly has a valid Android signature.'
+            exit 1
+          fi
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.testzip() is None
+              elf = sorted(n for n in z.namelist() if n.startswith("lib/") and
+                           n.endswith(("/libapp.so", "/libflutter.so")))
+              assert elf == ["lib/arm64-v8a/libapp.so", "lib/arm64-v8a/libflutter.so"], elf
+              assert not any(n.upper().startswith("META-INF/") and
+                             n.upper().endswith((".SF", ".RSA", ".DSA", ".EC"))
+                             for n in z.namelist()), "Unexpected v1 signature records"
+              with open(sys.argv[1], "rb") as f:
+                  f.seek(z.start_dir - 16)
+                  assert f.read(16) != b"APK Sig Block 42", "Unexpected v2/v3 signature block"
+          PY
+          mkdir -p build/offline-signing
+          out=build/offline-signing/Shade-2.1.0-beta.46-ARM64-UNSIGNED.apk
+          cp "$apk" "$out"
+          "$tools_dir/aapt" dump badging "$out" > build/offline-signing/apk-badging.txt
+          IFS= read -r metadata < build/offline-signing/apk-badging.txt
+          printf '%s\n' "$metadata"
+          [[ "$metadata" == *"name='com.example.shade'"* && "$metadata" == *"versionCode='353'"* && "$metadata" == *"versionName='2.1.0-beta.46'"* ]] || { echo '::error::Unexpected package ID or version in built APK'; exit 1; }
+          printf 'source_commit=%s\nversion_name=%s\nversion_code=%s\nalpha_origin=%s\nsigning=unsigned\n' \
+            "$SOURCE_COMMIT" "$SHADE_VERSION" "$SHADE_BUILD_NUMBER" "$ALPHA_ORIGIN" \
+            > build/offline-signing/BUILD.txt
+          (cd build/offline-signing && sha256sum -- *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shade-beta46-UNSIGNED-offline-signing
+          path: client/build/offline-signing/
+          if-no-files-found: error
+          retention-days: 1
