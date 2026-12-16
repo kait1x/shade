@@ -88,6 +88,9 @@ jobs:
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as z:
               assert z.testzip() is None
+              elf = sorted(n for n in z.namelist() if n.startswith("lib/") and
+                           n.endswith(("/libapp.so", "/libflutter.so")))
+              assert elf == ["lib/arm64-v8a/libapp.so", "lib/arm64-v8a/libflutter.so"], elf
               assert not any(n.upper().startswith("META-INF/") and
                              n.upper().endswith((".SF", ".RSA", ".DSA", ".EC"))
                              for n in z.namelist()), "Unexpected v1 signature records"
@@ -100,8 +103,8 @@ jobs:
           cp "$apk" "$out"
           "$tools_dir/aapt" dump badging "$out" > build/offline-signing/apk-badging.txt
           IFS= read -r metadata < build/offline-signing/apk-badging.txt
-          [[ "$metadata" == *"name='com.example.shade'"* && "$metadata" == *"versionCode='351'"* && "$metadata" == *"versionName='2.1.0-beta.44'"* ]]
-          grep -Ex "native-code: 'arm64-v8a'[[:space:]]*" build/offline-signing/apk-badging.txt
+          printf '%s\n' "$metadata"
+          [[ "$metadata" == *"name='com.example.shade'"* && "$metadata" == *"versionCode='351'"* && "$metadata" == *"versionName='2.1.0-beta.44'"* ]] || { echo '::error::Unexpected package ID or version in built APK'; exit 1; }
           printf 'source_commit=%s\nversion_name=%s\nversion_code=%s\nalpha_origin=%s\nsigning=unsigned\n' \
             "$SOURCE_COMMIT" "$SHADE_VERSION" "$SHADE_BUILD_NUMBER" "$ALPHA_ORIGIN" \
             > build/offline-signing/BUILD.txt
