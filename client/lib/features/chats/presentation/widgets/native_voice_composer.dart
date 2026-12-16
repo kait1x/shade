@@ -46,6 +46,7 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
   bool _locked = false;
   bool _nativeMayBeActive = false;
   bool _longEnough = false;
+  bool _sendFailed = false;
   bool _foreground = true;
   bool _manualOpen = false;
   int _operation = 0;
@@ -106,6 +107,7 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
     _locked = false;
     _longEnough = false;
     _clip = null;
+    _sendFailed = false;
     _phase = _Phase.idle;
     if (rebuild && mounted) setState(() {});
   }
@@ -225,14 +227,20 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
     final clip = _clip;
     final operation = _operation;
     if (!_owns(operation) || clip == null || _phase == _Phase.sending) return;
-    setState(() => _phase = _Phase.sending);
+    setState(() {
+      _phase = _Phase.sending;
+      _sendFailed = false;
+    });
     try {
       await widget.send(clip);
       if (_owns(operation)) _abort();
     } catch (_) {
       if (!_owns(operation)) return;
-      setState(() => _phase = _Phase.preview);
-      _report('Не удалось отправить. Запись можно отправить повторно');
+      // A bottom snackbar would cover the very action needed to retry.
+      setState(() {
+        _phase = _Phase.preview;
+        _sendFailed = true;
+      });
     }
   }
 
@@ -276,7 +284,8 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
       _Phase.starting => 'Подключаем микрофон…',
       _Phase.finishing => 'Сохраняем запись…',
       _Phase.sending => 'Отправляем…',
-      _Phase.preview => 'Предпрослушивание',
+      _Phase.preview =>
+        _sendFailed ? 'Не отправилось. Можно повторить' : 'Предпрослушивание',
       _Phase.recording =>
         _locked ? 'Запись закреплена' : '← Отмена   ↑ Закрепить',
       _Phase.idle => '',
@@ -311,11 +320,17 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
               ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: color.onSurfaceVariant, fontSize: 12),
+              child: Semantics(
+                liveRegion: _sendFailed,
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _sendFailed ? color.error : color.onSurfaceVariant,
+                    fontSize: 12,
+                  ),
+                ),
               ),
             ),
             if (_locked && (waiting || recording))

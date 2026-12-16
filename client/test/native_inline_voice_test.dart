@@ -202,9 +202,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(NativeVoicePlayer), findsOneWidget);
     expect(sent, isEmpty);
-    await tester.tap(find.byTooltip('Отправить голосовое'));
+    expect(find.text('Не отправилось. Можно повторить'), findsOneWidget);
+    final retry = find.byTooltip('Отправить голосовое').hitTestable();
+    expect(retry, findsOneWidget, reason: 'Retry must not be obscured');
+    await tester.tap(retry);
     await tester.pumpAndSettle();
+    expect(sent, hasLength(1));
     expect(sent.single, orderedEquals(clip));
+    expect(find.text('Не отправилось. Можно повторить'), findsNothing);
     expect(calls.where((method) => method == 'voice.finish'), hasLength(1));
   });
 }

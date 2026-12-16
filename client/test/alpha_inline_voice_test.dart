@@ -65,6 +65,8 @@ void main() {
       expect(taps, 1);
       expect(calls, isEmpty);
       final gesture = await hold(tester);
+      // The manual button has a tooltip; it must not win the touch long-press.
+      expect(calls, ['voice.inline.start']);
       expect(panel, findsOneWidget);
       await gesture.up();
       await tester.pumpAndSettle();
@@ -75,6 +77,7 @@ void main() {
       ]);
       expect(calls.where((call) => call == 'voice.inline.send'), hasLength(1));
       expect(panel, findsNothing);
+      expect(taps, 1, reason: 'release must not also open the manual fallback');
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();

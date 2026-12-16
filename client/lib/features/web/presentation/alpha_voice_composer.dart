@@ -229,7 +229,13 @@ class _AlphaVoiceComposerState extends State<AlphaVoiceComposer>
       onLongPressEnd: (_) => _release(),
       child: IgnorePointer(
         ignoring: _phase != _VoicePhase.idle,
-        child: fallback,
+        // The IconButton's Tooltip otherwise wins the touch long-press.
+        // Manual mode preserves both its semantic label and mouse hover.
+        child: TooltipTheme(
+          data: TooltipTheme.of(context)
+              .copyWith(triggerMode: TooltipTriggerMode.manual),
+          child: fallback,
+        ),
       ),
     ),
   );
