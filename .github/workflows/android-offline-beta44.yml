@@ -65,7 +65,7 @@ jobs:
           # Runner-only change. Not accepted into tested or deployed source.
           p.write_text(s[:begin] + s[end:])
           PY
-          test "$(git diff --name-only)" = android/app/build.gradle.kts
+          test "$(git diff --name-only --relative)" = android/app/build.gradle.kts
           flutter pub get
           flutter build apk --no-pub --release --target lib/main_native_v2.dart \
             --target-platform android-arm64 --build-name "$SHADE_VERSION" \
