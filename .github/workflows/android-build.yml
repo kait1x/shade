@@ -1,6 +1,8 @@
 name: Build Shade Web and Android
 
 on:
+  push:
+    branches: [release/matte-glass-beta44]
   workflow_dispatch:
     inputs:
       version:
@@ -12,6 +14,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  SHADE_VERSION: ${{ inputs.version || '2.1.0-beta.44' }}
+  SHADE_BUILD_NUMBER: ${{ inputs.android_build_number || '351' }}
+
 
 jobs:
   build:
@@ -39,12 +46,27 @@ jobs:
         run: npm ci
       - name: Verify Android and web messaging compatibility
         run: flutter test --no-pub test/device_v2_protocol_test.dart test/device_v2_repository_test.dart
+      - name: Verify the floating chat dock and compose
+        run: |
+          flutter test --no-pub test/shade_matte_dock_test.dart
+          flutter test --no-pub test/native_v2_ui_test.dart test/web_chat_parity_test.dart --name 'header compose and overlay dock|PWA chat rows, message date and scroll clearance|chat search and dock respect the open keyboard'
       - name: Build Web
         run: python3 tools/build_web_alpha.py
+      - name: Package Web for the existing Alpha server
+        run: |
+          cd ..
+          mkdir -p client/build/web-release
+          out=client/build/web-release/Shade-Web-overlay.tar.gz
+          tar -czf "$out" client/web client/build/web-alpha
+          (cd client/build/web-release && sha256sum Shade-Web-overlay.tar.gz > SHA256SUMS)
+          printf '%s\n' "$GITHUB_SHA" > client/build/web-release/commit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shade-Web-${{ env.SHADE_VERSION }}
+          path: client/build/web-release/
       - name: Build signed Android APK
+        id: android
         env:
-          SHADE_VERSION: ${{ inputs.version }}
-          SHADE_BUILD_NUMBER: ${{ inputs.android_build_number }}
           SHADE_ANDROID_KEYSTORE: ${{ secrets.SHADE_ANDROID_KEYSTORE_BASE64 }}
           SHADE_ANDROID_KEY_PROPERTIES: ${{ secrets.SHADE_ANDROID_KEY_PROPERTIES }}
           SHADE_GOOGLE_CLIENT_ID: ${{ vars.SHADE_GOOGLE_CLIENT_ID }}
@@ -52,9 +74,10 @@ jobs:
           set -eu
           [[ "$SHADE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
           [[ "$SHADE_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]
-          : "${SHADE_ANDROID_KEYSTORE:?Configure SHADE_ANDROID_KEYSTORE_BASE64}"
-          : "${SHADE_ANDROID_KEY_PROPERTIES:?Configure SHADE_ANDROID_KEY_PROPERTIES}"
-          : "${SHADE_GOOGLE_CLIENT_ID:?Configure SHADE_GOOGLE_CLIENT_ID}"
+          if [[ -z "$SHADE_ANDROID_KEYSTORE" || -z "$SHADE_ANDROID_KEY_PROPERTIES" || -z "$SHADE_GOOGLE_CLIENT_ID" ]]; then
+            echo "::warning::Release signing configuration unavailable; no APK artifact will be uploaded."
+            exit 0
+          fi
           umask 077
           trap 'rm -f -- "$RUNNER_TEMP/shade-release.jks" android/key.properties' EXIT
           printf '%s' "$SHADE_ANDROID_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/shade-release.jks"
@@ -64,16 +87,24 @@ jobs:
             --build-number "$SHADE_BUILD_NUMBER" \
             --dart-define=ALPHA_ORIGIN=https://alpha.shadechat.ru \
             --dart-define="ALPHA_GOOGLE_CLIENT_ID=$SHADE_GOOGLE_CLIENT_ID"
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          previous_cert=d790f9763fbc4bb33a87b0d530c5738d9d3aabcaaebb7ef5b67a099745104edf
+          cert="$("$tools_dir/apksigner" verify --print-certs "$apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print tolower($NF) }')"
+          [[ "$cert" == "$previous_cert" ]] || { echo "::error::Upgrade certificate differs from the published APK"; exit 1; }
+          metadata="$("$tools_dir/aapt" dump badging "$apk" | sed -n '1p')"
+          [[ "$metadata" == *"name='com.example.shade'"* && "$metadata" == *"versionCode='$SHADE_BUILD_NUMBER'"* && "$metadata" == *"versionName='$SHADE_VERSION'"* ]]
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
       - name: Package both clients from this commit
-        env:
-          SHADE_VERSION: ${{ inputs.version }}
+        if: steps.android.outputs.verified == 'true'
         run: |
           mkdir -p build/paired-release
           cp build/app/outputs/flutter-apk/app-release.apk "build/paired-release/Shade-$SHADE_VERSION-ARM64.apk"
           tar -czf "build/paired-release/Shade-$SHADE_VERSION-Web.tar.gz" web build/web-alpha
           printf '%s\n' "$GITHUB_SHA" > build/paired-release/commit.txt
       - uses: actions/upload-artifact@v4
+        if: steps.android.outputs.verified == 'true'
         with:
-          name: Shade-${{ inputs.version }}
+          name: Shade-${{ env.SHADE_VERSION }}
           path: client/build/paired-release/
           if-no-files-found: error

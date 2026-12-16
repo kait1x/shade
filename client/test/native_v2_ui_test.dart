@@ -375,7 +375,7 @@ void main() {
         'избранное');
   });
 
-  testWidgets('compose button follows scroll without covering chat rows',
+  testWidgets('header compose and overlay dock preserve the last chat',
       (tester) async {
     final view = tester.view;
     view.devicePixelRatio = 2;
@@ -422,7 +422,8 @@ void main() {
     final dock = find.byType(ShadeTabDock);
     expect(tester.getSize(button), const Size(48, 48));
     expect(tester.getBottomLeft(scroll).dy,
-        lessThan(tester.getTopLeft(button).dy));
+        greaterThan(tester.getTopLeft(find.byType(ShadeTabDock)).dy));
+    expect(tester.getBottomLeft(button).dy, lessThan(tester.getCenter(scroll).dy));
     expect(
         tester.getBottomLeft(button).dy, lessThan(tester.getTopLeft(dock).dy));
     expect(tester.getBottomLeft(dock).dy, lessThanOrEqualTo(630));
@@ -460,7 +461,7 @@ void main() {
     expect(tester.getTopLeft(bottomPeer).dy,
         greaterThanOrEqualTo(tester.getTopLeft(scroll).dy));
     expect(tester.getBottomLeft(bottomPeer).dy,
-        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy - 16));
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(ShadeTabDock)).dy - 16));
     expect(bottomPeer.hitTestable(), findsOneWidget);
 
     // A taller system navigation inset must keep the last chat in view.
@@ -470,7 +471,7 @@ void main() {
     expect(position.extentAfter, 0);
     expect(bottomPeer.hitTestable(), findsOneWidget);
     expect(tester.getBottomLeft(bottomPeer).dy,
-        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy - 16));
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(ShadeTabDock)).dy - 16));
     expect(tester.getBottomLeft(button).dy, lessThan(tester.getTopLeft(dock).dy));
     expect(tester.getBottomLeft(targets.first).dy,
         lessThanOrEqualTo(630 - 56));
@@ -522,9 +523,8 @@ void main() {
     await tester.tap(find.byTooltip('Очистить поиск'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(search).controller?.text, isEmpty);
-    final compose = find.byType(FloatingActionButton);
+    final compose = find.byKey(const ValueKey('v2-compose'));
     await tester.tap(compose);
-    await tester.tap(compose, warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
   });

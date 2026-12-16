@@ -1,19 +1,17 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 import 'package:shade/core/theme/shade_theme.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
-
-import 'shade_glass.dart';
 
 class ShadeTabDock extends StatelessWidget {
   const ShadeTabDock({
     super.key,
     required this.selectedIndex,
     required this.onSelected,
-    this.filterBackdrop = true,
   });
 
   final int selectedIndex;
-  final bool filterBackdrop;
   final ValueChanged<int> onSelected;
 
   static const _destinations = [
@@ -26,7 +24,9 @@ class ShadeTabDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = context.shadeColor(ShadeColors.textPrimary);
+    final light = Theme.of(context).brightness == Brightness.light;
+    const capsule = BorderRadius.all(Radius.circular(99));
+    final highContrast = MediaQuery.highContrastOf(context);
     final duration = ShadeMotion.duration(context, 220);
     return SafeArea(
       top: false,
@@ -36,61 +36,65 @@ class ShadeTabDock extends StatelessWidget {
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 436),
-          child: ShadeFrosted(
-            radius: 21,
-            blur: true,
-            filterBackdrop: filterBackdrop,
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: Stack(children: [
-                Positioned.fill(
-                  child: AnimatedAlign(
-                    key: const ValueKey('shade-dock-selection'),
-                    duration: duration,
-                    curve: Curves.easeOutCubic,
-                    alignment: AlignmentDirectional(
-                      2 * selectedIndex / (_destinations.length - 1) - 1,
-                      0,
-                    ),
-                    child: FractionallySizedBox(
-                      widthFactor: 1 / _destinations.length,
-                      heightFactor: 1,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 2, vertical: 1),
-                        child: DecoratedBox(
-                          key: const ValueKey('shade-dock-pill'),
-                          decoration: BoxDecoration(
-                            color: accent.withValues(alpha: .14),
-                            borderRadius: BorderRadius.circular(15),
-                            border: Border.all(
-                                color: accent.withValues(alpha: .24)),
-                          ),
-                          child: Align(
-                            alignment: Alignment.bottomCenter,
-                            child: Container(
-                              height: 2,
-                              width: 14,
-                              margin: const EdgeInsets.only(bottom: 2),
+          child: ClipRRect(
+            borderRadius: capsule,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+              enabled: !MediaQuery.disableAnimationsOf(context) && !highContrast,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color:
+                      light ? const Color(0xE8F0F1F3) : const Color(0xCA242427),
+                  borderRadius: capsule,
+                  border: Border.all(
+                    color: light
+                        ? Color(highContrast ? 0x66000000 : 0x15000000)
+                        : Color(highContrast ? 0x75FFFFFF : 0x0DFFFFFF),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Stack(children: [
+                    Positioned.fill(
+                      child: AnimatedAlign(
+                        key: const ValueKey('shade-dock-selection'),
+                        duration: duration,
+                        curve: Curves.easeOutCubic,
+                        alignment: AlignmentDirectional(
+                          2 * selectedIndex / (_destinations.length - 1) - 1,
+                          0,
+                        ),
+                        child: FractionallySizedBox(
+                          widthFactor: 1 / _destinations.length,
+                          heightFactor: 1,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 2, vertical: 1),
+                            child: DecoratedBox(
+                              key: const ValueKey('shade-dock-pill'),
                               decoration: BoxDecoration(
-                                color: accent.withValues(alpha: .68),
-                                borderRadius: BorderRadius.circular(2),
+                                color: light
+                                    ? const Color(0x17000000)
+                                    : const Color(0x19FFFFFF),
+                                borderRadius: capsule,
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-                Material(
-                  type: MaterialType.transparency,
-                  child: Row(children: [
-                    for (var index = 0; index < _destinations.length; index++)
-                      Expanded(child: _tile(context, index)),
+                    Material(
+                      type: MaterialType.transparency,
+                      child: Row(children: [
+                        for (var index = 0;
+                            index < _destinations.length;
+                            index++)
+                          Expanded(child: _tile(context, index)),
+                      ]),
+                    ),
                   ]),
                 ),
-              ]),
+              ),
             ),
           ),
         ),
@@ -104,7 +108,7 @@ class ShadeTabDock extends StatelessWidget {
     final color = selected
         ? context.shadeColor(ShadeColors.textPrimary)
         : context.shadeColor(ShadeColors.textSecondary);
-    final radius = BorderRadius.circular(15);
+    final radius = BorderRadius.circular(99);
     final duration = ShadeMotion.duration(context, 180);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -119,9 +123,9 @@ class ShadeTabDock extends StatelessWidget {
             onSelected(index);
           },
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+            constraints: const BoxConstraints(minHeight: 58, minWidth: 48),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(3, 5, 3, 8),
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
               child: TweenAnimationBuilder<Color?>(
                 duration: duration,
                 tween: ColorTween(end: color),
@@ -133,7 +137,7 @@ class ShadeTabDock extends StatelessWidget {
                       scale: selected ? 1.05 : .96,
                       duration: duration,
                       curve: Curves.easeOutCubic,
-                      child: Icon(icon, size: 20, color: tint),
+                      child: Icon(icon, size: 22, color: tint),
                     ),
                     const SizedBox(height: 2),
                     FittedBox(

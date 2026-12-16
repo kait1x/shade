@@ -13,7 +13,9 @@ import 'shade_motion.dart';
 
 /// The native and web chat lists use the same visual components.
 class ShadeChatsAppBar extends StatelessWidget {
-  const ShadeChatsAppBar({super.key});
+  const ShadeChatsAppBar({super.key, this.onCompose});
+
+  final VoidCallback? onCompose;
 
   @override
   Widget build(BuildContext context) => SliverAppBar(
@@ -21,30 +23,41 @@ class ShadeChatsAppBar extends StatelessWidget {
         primary: false,
         backgroundColor: context.shadeColor(ShadeColors.chatListCanvas),
         surfaceTintColor: Colors.transparent,
-        toolbarHeight: 44,
+        toolbarHeight: 60,
         titleSpacing: 18,
-        title: Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: context.shadeColor(ShadeColors.surfaceElevated),
-              borderRadius: BorderRadius.circular(9),
-              border:
-                  Border.all(color: context.shadeColor(ShadeColors.greyBorder)),
+        automaticallyImplyLeading: false,
+        centerTitle: false,
+        title: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text('Сообщения',
+              maxLines: 1,
+              style: TextStyle(
+                  fontSize: 25,
+                  height: 1.12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -.55)),
+        ),
+        actionsPadding: const EdgeInsetsDirectional.only(end: 16),
+        actions: [
+          ExcludeSemantics(
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(end: onCompose == null ? 2 : 8),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const ShadeLogo(size: 26),
+                const SizedBox(width: 4),
+                Text('SHADE',
+                    textScaler: TextScaler.noScaling,
+                    style: TextStyle(
+                        color: context.shadeColor(ShadeColors.textSecondary),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.8)),
+              ]),
             ),
-            child: const Center(child: ShadeLogo(size: 22)),
           ),
-          const SizedBox(width: 9),
-          const Flexible(
-              child: Text(
-            'SHADE',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-                fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: 2.8),
-          )),
-        ]),
+          if (onCompose case final compose?)
+            Center(child: ShadeComposeButton(onPressed: compose)),
+        ],
       );
 }
 
@@ -145,8 +158,8 @@ class ShadeChatsHeader extends StatelessWidget {
   }
 }
 
-/// Ends the scroll viewport above the compose button and the bottom dock.
-class ShadeChatListLayout extends StatelessWidget {
+/// Keep the glass dock above the content, reserving room at the list end.
+class ShadeChatListLayout extends StatefulWidget {
   const ShadeChatListLayout({
     super.key,
     required this.scrollKey,
@@ -161,38 +174,34 @@ class ShadeChatListLayout extends StatelessWidget {
   final VoidCallback onCompose;
 
   @override
+  State<ShadeChatListLayout> createState() => _ShadeChatListLayoutState();
+}
+
+class _ShadeChatListLayoutState extends State<ShadeChatListLayout> {
+  double? _previousBottom;
+  bool _reserveGrew = false;
+
+  bool _hasIncreasedReserve() => _reserveGrew;
+
+  @override
   Widget build(BuildContext context) {
-    // An extending Scaffold supplies the measured height of its bottom bar
-    // here, including its SafeArea. Without a dock this is the system inset.
-    final bottom = MediaQuery.paddingOf(context).bottom;
+    // extendBody injects the dock height and bottom safe area in this padding.
+    // Put the inset in the slivers rather than shrinking the scroll viewport.
+    final bottom = widget.keyboardOpen ? 0.0 : MediaQuery.paddingOf(context).bottom;
+    _reserveGrew = bottom > (_previousBottom ?? bottom);
+    _previousBottom = bottom;
     return ColoredBox(
       color: context.shadeColor(ShadeColors.chatListCanvas),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: CustomScrollView(
-              key: scrollKey,
-              physics: const _ChatListScrollPhysics(),
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              slivers: [
-                ...slivers,
-                SliverToBoxAdapter(
-                  child: SizedBox(height: keyboardOpen ? 8 : 16),
-                ),
-              ],
-            ),
+      child: CustomScrollView(
+        key: widget.scrollKey,
+        physics: _ChatListScrollPhysics(reserveGrew: _hasIncreasedReserve),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          ShadeChatsAppBar(
+            onCompose: widget.keyboardOpen ? null : widget.onCompose,
           ),
-          if (!keyboardOpen) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 5, 16, 7),
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: ShadeComposeButton(onPressed: onCompose),
-              ),
-            ),
-            SizedBox(height: bottom),
-          ],
+          ...widget.slivers,
+          SliverToBoxAdapter(child: SizedBox(height: bottom + 16)),
         ],
       ),
     );
@@ -200,11 +209,13 @@ class ShadeChatListLayout extends StatelessWidget {
 }
 
 class _ChatListScrollPhysics extends ScrollPhysics {
-  const _ChatListScrollPhysics({super.parent});
+  const _ChatListScrollPhysics({required this.reserveGrew, super.parent});
+
+  final bool Function() reserveGrew;
 
   @override
   _ChatListScrollPhysics applyTo(ScrollPhysics? ancestor) =>
-      _ChatListScrollPhysics(parent: buildParent(ancestor));
+      _ChatListScrollPhysics(reserveGrew: reserveGrew, parent: buildParent(ancestor));
 
   @override
   double adjustPositionForNewDimensions({
@@ -218,7 +229,8 @@ class _ChatListScrollPhysics extends ScrollPhysics {
     if (!isScrolling &&
         oldPosition.extentBefore > 0 &&
         oldPosition.pixels == oldPosition.maxScrollExtent &&
-        newPosition.viewportDimension < oldPosition.viewportDimension) {
+        (reserveGrew() ||
+            newPosition.viewportDimension < oldPosition.viewportDimension)) {
       return newPosition.maxScrollExtent;
     }
     return super.adjustPositionForNewDimensions(
@@ -237,28 +249,28 @@ class ShadeComposeButton extends StatelessWidget {
   static const size = 48.0;
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-        dimension: size,
-        child: ShadeTapScale(
-          child: ShadeFrosted(
-              blur: true,
-              filterBackdrop: false,
-              radius: 16,
-              child: FloatingActionButton(
-                key: const ValueKey('v2-compose'),
-                heroTag: null,
-                tooltip: 'Новый чат',
-                elevation: 0,
-                highlightElevation: 0,
-                backgroundColor: Colors.transparent,
-                foregroundColor: context.shadeAccent,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16)),
-                onPressed: onPressed,
-                child: const Icon(Icons.edit_outlined, size: 20),
-              )),
+  Widget build(BuildContext context) {
+    final canvas = context.shadeColor(ShadeColors.chatListCanvas);
+    final foreground = context.shadeColor(ShadeColors.textPrimary);
+    return SizedBox.square(
+      dimension: size,
+      child: ShadeTapScale(
+        child: IconButton.filled(
+          key: const ValueKey('v2-compose'),
+          tooltip: 'Новый чат',
+          style: IconButton.styleFrom(
+            shape: const CircleBorder(),
+            backgroundColor: Color.alphaBlend(
+                foreground.withValues(alpha: .10), canvas),
+            foregroundColor: foreground,
+            iconSize: 20,
+          ),
+          onPressed: onPressed,
+          icon: const Icon(Icons.edit_square),
         ),
-      );
+      ),
+    );
+  }
 }
 
 class ShadeChatRow extends StatelessWidget {

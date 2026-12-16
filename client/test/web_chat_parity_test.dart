@@ -50,7 +50,8 @@ void main() {
     final scroll = find.byKey(const PageStorageKey('web-chats-scroll'));
     final button = find.byKey(const ValueKey('v2-compose'));
     expect(tester.getBottomLeft(scroll).dy,
-        lessThan(tester.getTopLeft(button).dy));
+        greaterThan(tester.getTopLeft(find.byType(ShadeTabDock)).dy));
+    expect(tester.getBottomLeft(button).dy, lessThan(tester.getCenter(scroll).dy));
     final position = tester.state<ScrollableState>(
         find.descendant(of: scroll, matching: find.byType(Scrollable)).first)
         .position;
@@ -61,7 +62,7 @@ void main() {
     expect(tester.getTopLeft(last).dy,
         greaterThanOrEqualTo(tester.getTopLeft(scroll).dy));
     expect(tester.getBottomLeft(last).dy,
-        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy - 16));
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(ShadeTabDock)).dy - 16));
     expect(tester.getBottomLeft(button).dy,
         lessThan(tester.getTopLeft(find.byType(ShadeTabDock)).dy));
 
@@ -71,7 +72,7 @@ void main() {
     expect(position.extentAfter, 0);
     expect(last.hitTestable(), findsOneWidget);
     expect(tester.getBottomLeft(last).dy,
-        lessThanOrEqualTo(tester.getBottomLeft(scroll).dy - 16));
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(ShadeTabDock)).dy - 16));
 
     view.viewInsets = const FakeViewPadding(bottom: 240);
     await tester.pumpAndSettle();

@@ -410,7 +410,6 @@ class _ShellState extends State<_Shell> {
               ? ShadeTabDock(
                   selectedIndex: _tab,
                   onSelected: _selectTab,
-                  filterBackdrop: wide || _tab != _chats,
                 )
               : null,
           body: SafeArea(
@@ -548,7 +547,6 @@ class _ChatsState extends State<_Chats> {
             keyboardOpen: widget.keyboardOpen,
             onCompose: compose,
             slivers: [
-              const ShadeChatsAppBar(),
               SliverToBoxAdapter(
                 child: ShadeChatsHeader(
                   controller: search,

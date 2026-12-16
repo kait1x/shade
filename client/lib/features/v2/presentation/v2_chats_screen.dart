@@ -91,7 +91,6 @@ class _V2ChatsScreenState extends ConsumerState<V2ChatsScreen> {
               keyboardOpen: keyboardOpen,
               onCompose: () => _startNewChat(context, ref),
               slivers: [
-                const ShadeChatsAppBar(),
                 SliverToBoxAdapter(
                   child: ShadeChatsHeader(
                     controller: _search,
