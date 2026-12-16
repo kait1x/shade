@@ -250,11 +250,11 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
               () => LongPressGestureRecognizer(
                 duration: const Duration(milliseconds: 220),
               ),
-              (gesture) =>
-                  gesture
-                    ..onLongPressStart = (_) => unawaited(_start())
-                      ..onLongPressMoveUpdate = _move
-                      ..onLongPressEnd = (_) => _release(),
+              (gesture) {
+                gesture.onLongPressStart = (_) => unawaited(_start());
+                gesture.onLongPressMoveUpdate = _move;
+                gesture.onLongPressEnd = (_) => _release();
+              },
             ),
       },
       child: fallback,
