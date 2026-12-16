@@ -1,5 +1,6 @@
 import { AlphaClient, api, projectChatReactions, voiceMime } from './alpha-client.mjs';
 import { decodeVoiceWaveform } from './voice-waveform.mjs';
+import { InlineVoiceCapture } from './voice-capture.mjs';
 import { listVaults, MIN_RECOVERY_PASSWORD_LENGTH, DEVICE_PIN_LENGTHS, validDevicePin } from './device_crypto.mjs';
 import { mergeReadMarks, readReadMarks, saveReadMarks } from './alpha-storage.mjs';
 import { b64, unb64, hash, genesisText, check } from './protocol/device-v2.mjs';
@@ -17,6 +18,15 @@ const client = new AlphaClient();
 // QA introspection: the page context can always reach whatever its own scripts
 // hold; this only names the instance. CryptoKey material stays non-extractable.
 window.__shadeClient = client;
+const inlineVoice = new InlineVoiceCapture({
+  permitted: account => !document.hidden && selected === account && Boolean(client.session?.account),
+  send: (account, bytes, mime) => client.sendMedia(account, b64(bytes), mime),
+  voiceMime,
+});
+window.addEventListener('pagehide', () => inlineVoice.cancel());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) inlineVoice.cancel();
+});
 const contact = account => client.state && Object.hasOwn(client.state.contacts, account) ? client.state.contacts[account] : null;
 let selected = null, users = [], ready = false, actionTail = Promise.resolve(), noticeTimer, loggedIn = false;
 function node(tag, text, className) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (className) n.className = className; return n; }
@@ -1657,7 +1667,10 @@ async function openApp() {
           if (data.start === true && !contact(data.account) && data.account !== client.session.account) {
             await client.tofuContact(data.account);
           }
-          if (selected !== data.account) client.watchPeer(selected, false);
+          if (selected !== data.account) {
+            inlineVoice.cancel();
+            client.watchPeer(selected, false);
+          }
           selected = data.account; ui.selected = selected; saveUi(); render();
           client.watchPeer(selected, true);
           refreshDialogRouting(selected, true);
@@ -1673,7 +1686,10 @@ async function openApp() {
           const account = Object.hasOwn(search, 'exact') ? search.exact : handle;
           if (!account) throw Error('Аккаунт с таким никнеймом не найден');
           if (account !== client.session.account) await client.tofuContact(account);
-          if (selected !== account) client.watchPeer(selected, false);
+          if (selected !== account) {
+            inlineVoice.cancel();
+            client.watchPeer(selected, false);
+          }
           selected = account; ui.selected = selected; saveUi(); render();
           client.watchPeer(selected, true);
           refreshDialogRouting(selected, true);
@@ -1681,7 +1697,7 @@ async function openApp() {
           client.sync().catch(() => {});
           break;
         }
-        case 'back': selected = null; ui.selected = null; saveUi(); render();
+        case 'back': inlineVoice.cancel(); selected = null; ui.selected = null; saveUi(); render();
           if (data.account) client.watchPeer(data.account, false); break;
         case 'typing': client.sendTyping(data.account); break;
         case 'read': {
@@ -1714,7 +1730,21 @@ async function openApp() {
         case 'send': await client.send(data.account, data.text, data.reply || null); break;
         case 'react': await client.react(data.account, data.ref, data.emoji); break;
         case 'sendMedia': await client.sendMedia(data.account, data.image, data.mime || 'image/jpeg'); break;
-        case 'voice.record': recordVoice(data.account); break;
+        case 'voice.record': inlineVoice.cancel(); recordVoice(data.account); break;
+        case 'voice.inline.start': {
+          const started = await inlineVoice.start(data.token, data.account);
+          return JSON.stringify({ ok: true, data: started });
+        }
+        case 'voice.inline.finish': {
+          const finished = await inlineVoice.finish(data.token);
+          return JSON.stringify({ ok: true, data: finished });
+        }
+        case 'voice.inline.listen': await inlineVoice.listen(data.token); break;
+        case 'voice.inline.cancel': inlineVoice.cancel(data.token); break;
+        case 'voice.inline.send': {
+          const sent = await inlineVoice.submit(data.token);
+          return JSON.stringify({ ok: true, data: sent });
+        }
         case 'location.share': shareLocation(data.account); break;
         case 'location.open': {
           const text = client.state.messages.find(message => message.ref === data.ref)?.text;
@@ -1822,7 +1852,7 @@ async function openApp() {
           notice('Зашифрованная копия сохранена на сервере Shade');
           break;
         case 'install': installGuide(); break;
-        case 'logout': clearVoice(); await client.disablePush().catch(() => {}); client.stop(); await api('/api/logout', {}); location.reload(); break;
+        case 'logout': inlineVoice.cancel(); clearVoice(); await client.disablePush().catch(() => {}); client.stop(); await api('/api/logout', {}); location.reload(); break;
         default: throw Error('Неизвестное действие интерфейса');
       }
       return JSON.stringify({ok:true});

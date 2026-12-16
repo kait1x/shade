@@ -145,12 +145,26 @@ class _LocationSheetState extends State<_LocationSheet> {
   }
 }
 
+Future<bool> requestNativeVoicePermission() async =>
+    (await Permission.microphone.request()).isGranted;
+
+Future<void> startNativeVoiceCapture() async {
+  await _media.invokeMethod<void>('voice.start');
+  _activeVoiceId.value = null;
+}
+
+Future<Uint8List?> finishNativeVoiceCapture() =>
+    _media.invokeMethod<Uint8List>('voice.finish');
+
+Future<void> cancelNativeVoiceCapture() =>
+    _media.invokeMethod<void>('voice.cancel').catchError((Object _) {});
+
 Future<void> recordChatVoice(
     BuildContext context, Future<void> Function(Uint8List) send) async {
   FocusManager.instance.primaryFocus?.unfocus();
-  final permission = await Permission.microphone.request();
+  final granted = await requestNativeVoicePermission();
   if (!context.mounted) return;
-  if (!permission.isGranted) {
+  if (!granted) {
     _showError(context, 'Разрешите доступ к микрофону в настройках Android');
     return;
   }
@@ -203,8 +217,7 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _cancelRecording() =>
-      _media.invokeMethod<void>('voice.cancel').catchError((Object _) {});
+  Future<void> _cancelRecording() => cancelNativeVoiceCapture();
 
   Future<void> _start() async {
     setState(() {
@@ -212,8 +225,7 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
       _error = null;
     });
     try {
-      await _media.invokeMethod<void>('voice.start');
-      _activeVoiceId.value = null;
+      await startNativeVoiceCapture();
       if (!mounted || _backgrounded) {
         await _cancelRecording();
         return;
@@ -245,7 +257,7 @@ class _VoiceSheetState extends State<_VoiceSheet> with WidgetsBindingObserver {
       _recording = false;
     });
     try {
-      _clip = await _media.invokeMethod<Uint8List>('voice.finish');
+      _clip = await finishNativeVoiceCapture();
     } catch (_) {
       _error = 'Запись не сохранилась. Попробуйте ещё раз';
     } finally {

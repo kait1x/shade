@@ -26,6 +26,7 @@ import 'package:shade/features/stickers/collection.dart';
 import 'package:shade/features/profile/presentation/shade_social_profile.dart';
 import 'alpha_avatar_editor.dart';
 import 'alpha_controller.dart';
+import 'alpha_voice_composer.dart';
 import 'alpha_sticker_backend.dart';
 import 'recovery_screen.dart';
 
@@ -1440,8 +1441,14 @@ class _ConversationState extends State<_Conversation>
             alignment: Alignment.bottomCenter,
             child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 840),
-                child: MessageInput(
+                child: AlphaVoiceComposer(
+                  controller: c,
+                  peer: peer,
+                  active: widget.visible && !_searchOpen,
+                  builder: (voiceButtonBuilder, panel) => MessageInput(
                     key: ValueKey('composer-$peer'),
+                    voiceButtonBuilder: voiceButtonBuilder,
+                    voiceRecordingPanel: panel,
                     draft: (store: c.drafts, peer: peer),
                     maxLines: MediaQuery.sizeOf(context).height -
                                 MediaQuery.viewInsetsOf(context).bottom <
@@ -1491,7 +1498,7 @@ class _ConversationState extends State<_Conversation>
                       if (widget.visible && !_searchOpen) {
                         FocusManager.instance.primaryFocus?.unfocus();
                       }
-                    }))),
+                    })))),
         ),
       ],
     ]);

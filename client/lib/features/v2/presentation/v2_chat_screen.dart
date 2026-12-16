@@ -25,6 +25,7 @@ import 'package:shade/features/chats/presentation/widgets/typing_message.dart';
 import 'package:shade/features/chats/presentation/widgets/chat_message_menu.dart';
 import 'package:shade/features/chats/presentation/widgets/chat_location_map.dart';
 import 'package:shade/features/chats/presentation/widgets/native_chat_media.dart';
+import 'package:shade/features/chats/presentation/widgets/native_voice_composer.dart';
 import 'package:shade/features/chats/presentation/widgets/conversation_title.dart';
 
 import 'v2_social.dart';
@@ -154,7 +155,8 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
     final peer = widget.peer;
     final state = ref.watch(v2ConversationProvider(peer));
     final notifier = ref.read(v2ConversationProvider(peer).notifier);
-    final account = ref.watch(v2SyncProvider)?.account ?? '';
+    final sync = ref.watch(v2SyncProvider);
+    final account = sync?.account ?? '';
     final isSelf = peer == account;
     final profile = ref.watch(publicProfileProvider(peer)).asData?.value;
     ref.listen(v2ConversationProvider(peer), _trackArrivals);
@@ -247,8 +249,12 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
               if (!isSelf && state.peerTyping) const TypingMessage(),
               if (state.replyTo != null)
                 _replyPreview(context, state, notifier, peer, account),
-              MessageInput(
-                  key: ValueKey((account, peer)),
+              NativeVoiceComposer(
+                key: ValueKey((sync, peer)),
+                enabled: !_searchOpen &&
+                    (ModalRoute.isCurrentOf(context) ?? true),
+                send: notifier.sendVoice,
+                builder: (openManual, decorateMic, panel) => MessageInput(
                   draft: account.isEmpty
                       ? null
                       : (store: ref.watch(_chatDraftsProvider), peer: peer),
@@ -259,11 +265,14 @@ class _V2ChatScreenState extends ConsumerState<V2ChatScreen> {
                       : 5,
                   onSend: notifier.send,
                   onImageSelected: notifier.sendImage,
-                  onVoiceRecord: () =>
-                      recordChatVoice(context, notifier.sendVoice),
+                  onVoiceRecord: openManual,
+                  voiceButtonBuilder: decorateMic,
+                  voiceRecordingPanel: panel,
                   onShareLocation: () =>
                       shareChatLocation(context, notifier.sendLocation),
-                  onTyping: notifier.notifyTyping),
+                  onTyping: notifier.notifyTyping,
+                ),
+              ),
             ])),
       ]),
     );

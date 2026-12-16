@@ -12,6 +12,8 @@ class MessageInput extends StatefulWidget {
   final int maxLines;
   final FutureOr<void> Function(List<int>)? onImageSelected;
   final VoidCallback? onVoiceRecord;
+  final Widget Function(BuildContext, Widget fallback)? voiceButtonBuilder;
+  final Widget? voiceRecordingPanel;
   final VoidCallback? onShareLocation;
   final VoidCallback? onTyping;
   final VoidCallback? onStopTyping;
@@ -22,6 +24,8 @@ class MessageInput extends StatefulWidget {
       this.maxLines = 5,
       this.onImageSelected,
       this.onVoiceRecord,
+      this.voiceButtonBuilder,
+      this.voiceRecordingPanel,
       this.onShareLocation,
       this.onTyping,
       this.onStopTyping,
@@ -272,6 +276,8 @@ class _MessageInputState extends State<MessageInput> {
     final busy = _sendInProgress || _picking;
     final active = _hasText && !busy;
     final voice = widget.onVoiceRecord != null && !_hasText && !busy;
+    Widget decorateAction(Widget button) =>
+        voice ? widget.voiceButtonBuilder?.call(context, button) ?? button : button;
     final face = SizedBox.square(
       key: ValueKey(voice
           ? 'voice'
@@ -315,7 +321,9 @@ class _MessageInputState extends State<MessageInput> {
                 tooltip: 'Прикрепить фото',
                 constraints:
                     const BoxConstraints.tightFor(width: 48, height: 48),
-                onPressed: busy ? null : _pickImage,
+                onPressed: busy || widget.voiceRecordingPanel != null
+                    ? null
+                    : _pickImage,
                 icon: const Icon(Icons.add_rounded, size: 25),
               ),
             Expanded(
@@ -333,7 +341,7 @@ class _MessageInputState extends State<MessageInput> {
                 child:
                     Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                   Expanded(
-                      child: TextField(
+                      child: widget.voiceRecordingPanel ?? TextField(
                     key: const Key('message-field'),
                     controller: _controller,
                     focusNode: _focusNode,
@@ -359,7 +367,7 @@ class _MessageInputState extends State<MessageInput> {
                   )),
                   // Only the glyph changes. Focus, touch target and the
                   // currently exposed Voice/Send action never crossfade.
-                  IconButton(
+                  decorateAction(IconButton(
                     key: const Key('send-message'),
                     tooltip: voice ? 'Голосовое сообщение' : 'Отправить',
                     constraints:
@@ -388,7 +396,7 @@ class _MessageInputState extends State<MessageInput> {
                             ),
                             child: face,
                           ),
-                  ),
+                  )),
                 ]),
               ),
             ),
