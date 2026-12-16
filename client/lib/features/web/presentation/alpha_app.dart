@@ -1470,16 +1470,19 @@ class _ConversationState extends State<_Conversation>
                     },
                     onSend: (text) async {
                       atBottom = true;
-                      final reply = replyTo == null
+                      final selectedReply = replyTo;
+                      final reply = selectedReply == null
                           ? null
-                          : Map<String, dynamic>.from(replyTo!);
+                          : Map<String, dynamic>.from(selectedReply);
                       await c.act('send', {
                         'account': peer,
                         'text': text,
                         if (reply != null) 'reply': reply,
                       });
-                      if (!mounted) return;
-                      setState(() => replyTo = null);
+                      // Keep a newer selection (or explicit cancellation)
+                      // made while this reply was committing.
+                      if (!mounted || !identical(replyTo, selectedReply)) return;
+                      if (selectedReply != null) setState(() => replyTo = null);
                       // Samsung GBoard keeps the field focused with a phantom
                       // shrunken visual viewport after send; the engine misses
                       // the final resize and the composer strands mid-screen.

@@ -398,6 +398,7 @@ class V2ConversationNotifier extends StateNotifier<V2ConversationState> {
   final _readSent = <String>{};
   bool _disposed = false;
   int _loadVersion = 0;
+  int _replySelection = 0;
 
   V2ConversationNotifier(this._sync, this.peer)
       : super(const V2ConversationState()) {
@@ -458,6 +459,7 @@ class V2ConversationNotifier extends StateNotifier<V2ConversationState> {
 
   Future<void> send(String text) async {
     final reply = state.replyTo;
+    final selection = _replySelection;
     await _sync.send(peer, text,
         reply: reply == null
             ? null
@@ -466,8 +468,11 @@ class V2ConversationNotifier extends StateNotifier<V2ConversationState> {
                 'from': reply.mine ? _sync.account : peer,
                 'text': reply.preview,
               });
-    if (_disposed) return;
-    state = state.copyWith(clearReply: true);
+    // A reply selected while this send was committing belongs to the next
+    // draft, even when it quotes the very same message again.
+    if (!_disposed && reply != null && selection == _replySelection) {
+      clearReply();
+    }
   }
 
   Future<void> sendImage(List<int> bytes) => _sync.sendImage(peer, bytes);
@@ -483,9 +488,15 @@ class V2ConversationNotifier extends StateNotifier<V2ConversationState> {
     await _sync.send(peer, encodeChatReaction(message.reactionRef, emoji));
   }
 
-  void setReply(V2MessageView message) =>
-      state = state.copyWith(replyTo: message);
-  void clearReply() => state = state.copyWith(clearReply: true);
+  void setReply(V2MessageView message) {
+    _replySelection++;
+    state = state.copyWith(replyTo: message);
+  }
+
+  void clearReply() {
+    _replySelection++;
+    state = state.copyWith(clearReply: true);
+  }
 
   Future<void> deleteLocal(String ref) async {
     final message = state.messages.where((m) => m.ref == ref).firstOrNull;

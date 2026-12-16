@@ -1,0 +1,70 @@
+name: Verify Shade reply race
+on:
+  push:
+    branches: [fix/shade-reply-ci]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+      - name: Install dependencies
+        run: flutter pub get
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install relay dependencies for compatibility tests
+        working-directory: server
+        run: npm ci
+      - name: Stage locked Linux libraries for Flutter tests
+        run: |
+          set -euo pipefail
+          rsa_root="${PUB_CACHE:-$HOME/.pub-cache}/hosted/pub.dev/fast_rsa-3.8.6/linux/shared"
+          rsa="$(find "$rsa_root" -type f -name librsa_bridge.so -exec file {} + | awk -F ': *' '/x86-64/ {print $1; exit}')"
+          test -n "$rsa"
+          install -D -m 755 "$rsa" build/linux/x64/debug/bundle/lib/librsa_bridge.so
+          test_libs="$(mktemp -d "$RUNNER_TEMP/shade-test-libs.XXXXXX")"
+          sqlite="$(ldconfig -p | awk '/libsqlite3\.so\.0 .*x86-64/ && !seen++ {print $NF}')"
+          test -r "$sqlite"
+          ln -s "$sqlite" "$test_libs/libsqlite3.so"
+          printf 'LD_LIBRARY_PATH=%s\n' "$test_libs" >> "$GITHUB_ENV"
+      - name: Reproduce reply race on beta.45 and check the fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(lib/features/v2/presentation/v2_providers.dart lib/features/web/presentation/alpha_app.dart)
+          test "$(git rev-parse HEAD^)" = 09297354e4d392c993a5715b989dce6b6bb615af
+          trap 'git restore --worktree -- "${files[@]}"' EXIT
+          git restore --source=HEAD^ --worktree -- "${files[@]}"
+          for testcase in test/native_v2_ui_test.dart test/web_chat_lifecycle_test.dart; do
+            log="$(mktemp)"
+            if flutter test --no-pub -j1 "$testcase" --plain-name 'keeps a new quote while an earlier reply is sending' >"$log" 2>&1; then
+              cat "$log"
+              echo "Reply race did not reproduce on the original code" >&2
+              exit 1
+            fi
+            tr '\r' '\n' <"$log" | tail -n 100
+            grep -q 'EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK' "$log"
+            grep -q 'Found 0 widgets' "$log"
+          done
+          git restore --worktree -- "${files[@]}"
+          flutter test --no-pub -j1 test/native_v2_ui_test.dart test/web_chat_lifecycle_test.dart --plain-name 'keeps a new quote while an earlier reply is sending'
+      - name: Run existing web lifecycle and Android compose checks
+        run: |
+          flutter test --no-pub -j1 test/web_chat_lifecycle_test.dart
+          flutter test --no-pub -j1 test/native_v2_ui_test.dart --name 'header compose and overlay dock|keeps a new quote while an earlier reply is sending'

@@ -61,6 +61,7 @@ class FakeSync implements V2SyncService {
   String? conversationError;
   String? devicesError;
   String? sendError;
+  Future<void>? sendGate;
   bool queueSends = false;
   bool blocked = false;
 
@@ -139,6 +140,7 @@ class FakeSync implements V2SyncService {
     sent.add(text);
     sentReplies.add(reply);
     final id = 'sent${sent.length}';
+    if (sendGate case final gate?) await gate;
     (conversations[peer] ??= []).add(V2MessageView(
         ref: '$account:primary:$id',
         peer: peer,
@@ -1276,6 +1278,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TypingMessage), findsNothing);
     expect(find.text('в сети'), findsOneWidget);
+  });
+
+  testWidgets('Android keeps a new quote while an earlier reply is sending',
+      (tester) async {
+    const peer = 'native_web';
+    final firstAccepted = Completer<void>();
+    final sync = FakeSync()..sendGate = firstAccepted.future;
+    sync.conversations[peer] = [
+      V2MessageView(
+          ref: 'a', peer: peer, mine: false, createdAt: now,
+          text: 'Первое сообщение', status: 'received'),
+      V2MessageView(
+          ref: 'b', peer: peer, mine: false, createdAt: now + 1,
+          text: 'Второе сообщение', status: 'received'),
+    ];
+    await tester.pumpWidget(_wrap(sync, const V2ChatScreen(peer: peer)));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const Key('message-field'));
+    final cancel = find.byTooltip('Отменить ответ');
+    final send = find.byKey(const Key('send-message'));
+    Future<void> choose(String ref, String text) async {
+      await tester.longPress(find.descendant(
+          of: find.byKey(ValueKey(ref)), matching: find.text(text)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text('Ответить'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+    }
+
+    await choose('a', 'Первое сообщение');
+    await tester.enterText(field, 'Первый ответ');
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
+    expect(cancel, findsNothing);
+    expect(find.text('Первый ответ'), findsOneWidget);
+    await choose('a', 'Первое сообщение');
+    await tester.tap(send);
+    await tester.pump();
+    expect(sync.sentReplies.single?['ref'], 'a');
+
+    await choose('b', 'Второе сообщение');
+    await tester.enterText(field, 'Второй ответ');
+    firstAccepted.complete();
+    await tester.pumpAndSettle();
+    expect(cancel, findsOneWidget);
+    expect(find.text('Второй ответ'), findsOneWidget);
+
+    sync.sendGate = null;
+    sync.sendError = 'нет сети';
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(cancel, findsOneWidget);
+    expect(find.text('Второй ответ'), findsOneWidget);
+    sync.sendError = null;
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(sync.sentReplies.map((reply) => reply?['ref']), ['a', 'b']);
+    expect(cancel, findsNothing);
   });
 
   testWidgets('диалог: offline-очередь — queued виден, принятие без дублей',

@@ -107,6 +107,87 @@ void main() {
     });
   }
 
+  testWidgets('PWA keeps a new quote while an earlier reply is sending',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final firstAccepted = Completer<void>();
+    final requests = <Map<String, dynamic>>[];
+    var fail = false;
+    final controller = AlphaController((action, payload) async {
+      if (action == 'send') {
+        requests.add(payload);
+        if (requests.length == 1) await firstAccepted.future;
+        if (fail) throw StateError('нет сети');
+      }
+      return null;
+    })..apply({
+      'account': 'alice',
+      'selected': 'bob',
+      'connected': true,
+      'peers': [{'account': 'bob', 'pinned': true}],
+      'messages': [
+        for (final (ref, text, at) in [
+          ('a', 'Первое сообщение', 1700000000000),
+          ('b', 'Второе сообщение', 1700000000001),
+        ])
+          {'ref': ref, 'from': 'bob', 'to': 'alice', 'text': text,
+            'createdAt': at, 'status': 'received'},
+      ],
+    });
+    try {
+      await tester.pumpWidget(ShadeAlphaApp(controller: controller));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('message-field'));
+      final cancel = find.byTooltip('Отменить ответ');
+      final send = find.byKey(const Key('send-message'));
+      Future<void> choose(String ref, String text) async {
+        await tester.longPress(find.descendant(
+            of: find.byKey(ValueKey(ref)), matching: find.text(text)));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.tap(find.text('Ответить'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+
+      await choose('a', 'Первое сообщение');
+      await tester.enterText(field, 'Первый ответ');
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(cancel, findsNothing);
+      expect(find.text('Первый ответ'), findsOneWidget);
+      await choose('a', 'Первое сообщение');
+      await tester.tap(send);
+      await tester.pump();
+      expect(requests.single['reply'], {
+        'ref': 'a', 'from': 'bob', 'text': 'Первое сообщение',
+      });
+
+      await choose('b', 'Второе сообщение');
+      await tester.enterText(field, 'Второй ответ');
+      firstAccepted.complete();
+      await tester.pumpAndSettle();
+      expect(cancel, findsOneWidget);
+      expect(find.text('Второй ответ'), findsOneWidget);
+
+      fail = true;
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(cancel, findsOneWidget);
+      expect(find.text('Второй ответ'), findsOneWidget);
+      fail = false;
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(requests.map((request) => (request['reply'] as Map?)?['ref']),
+          ['a', 'b', 'b']);
+      expect(cancel, findsNothing);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }
+  });
+
   void history(AlphaController controller, int count) => controller.apply({
         'account': 'alice',
         'selected': 'bob',
