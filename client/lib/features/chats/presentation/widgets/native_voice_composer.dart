@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'native_chat_media.dart';
+import 'voice_capture_rail.dart';
 import 'voice_hold_intent.dart';
 import 'voice_recording_indicator.dart';
 
@@ -42,6 +43,7 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
   Timer? _timer;
   Timer? _minimum;
   Uint8List? _clip;
+  Offset _drag = Offset.zero;
   bool _pressed = false;
   bool _locked = false;
   bool _nativeMayBeActive = false;
@@ -125,6 +127,7 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
   Future<void> _start() async {
     if (!_enabled || _phase != _Phase.idle || _manualOpen) return;
     final operation = ++_operation;
+    _drag = Offset.zero;
     _pressed = true;
     _locked = false;
     _longEnough = false;
@@ -174,6 +177,8 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
       _abort();
     } else if (intent == VoiceHoldIntent.lock) {
       setState(() => _locked = true);
+    } else {
+      setState(() => _drag = details.offsetFromOrigin);
     }
   }
 
@@ -269,89 +274,37 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
     ),
   );
 
-  Widget _panel(BuildContext context) {
-    final color = Theme.of(context).colorScheme;
+  Widget _panel() {
     final clip = _clip;
     final recording = _phase == _Phase.recording;
-    final waiting = _phase == _Phase.starting || _phase == _Phase.finishing;
-    final sending = _phase == _Phase.sending;
-    final canReview = clip != null && !sending;
-    final controls = _locked || clip != null;
-    final seconds = _elapsed.elapsed.inSeconds;
-    final elapsed =
-        '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
-    final label = switch (_phase) {
-      _Phase.starting => 'Подключаем микрофон…',
-      _Phase.finishing => 'Сохраняем запись…',
-      _Phase.sending => 'Отправляем…',
-      _Phase.preview =>
-        _sendFailed ? 'Не отправилось. Можно повторить' : 'Предпрослушивание',
-      _Phase.recording =>
-        _locked ? 'Запись закреплена' : '← Отмена   ↑ Закрепить',
-      _Phase.idle => '',
-    };
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (clip != null)
-          NativeVoicePlayer(
-            key: ObjectKey(clip),
-            id: 'preview-${identityHashCode(clip)}',
-            bytes: clip,
-            mine: false,
-          ),
-        Row(
-          children: [
-            if (controls)
-              IconButton(
-                tooltip: 'Удалить запись',
-                onPressed: sending ? null : () => _abort(),
-                icon: const Icon(Icons.delete_outline_rounded, size: 20),
-              )
-            else
-              const SizedBox(width: 12),
-            if (recording)
-              Icon(Icons.fiber_manual_record, color: color.error, size: 10),
-            const SizedBox(width: 6),
-            if (recording)
-              Text(
-                elapsed,
-                style: TextStyle(color: color.onSurface, fontSize: 13),
-              ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Semantics(
-                liveRegion: _sendFailed,
-                child: Text(
-                  label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _sendFailed ? color.error : color.onSurfaceVariant,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            ),
-            if (_locked && (waiting || recording))
-              IconButton(
-                tooltip: 'Остановить и прослушать',
-                onPressed: recording ? () => _finish(sendNow: false) : null,
-                icon: const Icon(Icons.stop_circle_outlined, size: 22),
-              ),
-            if (controls && (recording || clip != null))
-              IconButton(
-                tooltip: 'Отправить голосовое',
-                onPressed: canReview
-                    ? _send
-                    : recording
-                    ? () => _finish(sendNow: true)
-                    : null,
-                icon: const Icon(Icons.arrow_upward_rounded, size: 20),
-              ),
-          ],
-        ),
-      ],
+    final preview = _phase == _Phase.preview;
+    return VoiceCaptureRail(
+      elapsed: _elapsed.elapsed,
+      locked: _locked,
+      drag: _drag,
+      onCancel: _phase == _Phase.sending ? null : () => _abort(),
+      onStop: recording && _locked ? () => _finish(sendNow: false) : null,
+      onSend: preview
+          ? _send
+          : recording && _locked
+          ? () => _finish(sendNow: true)
+          : null,
+      status: switch (_phase) {
+        _Phase.starting => 'Подключаем микрофон…',
+        _Phase.finishing => 'Сохраняем запись…',
+        _Phase.sending => 'Отправляем…',
+        _ => null,
+      },
+      error: _sendFailed ? 'Не отправилось. Можно повторить' : null,
+      preview: preview && clip != null
+          ? NativeVoicePlayer(
+              key: ObjectKey(clip),
+              id: 'preview-${identityHashCode(clip)}',
+              bytes: clip,
+              mine: false,
+              previewDuration: _elapsed.elapsed,
+            )
+          : null,
     );
   }
 
@@ -359,6 +312,6 @@ class _NativeVoiceComposerState extends State<NativeVoiceComposer>
   Widget build(BuildContext context) => widget.builder(
     () => unawaited(_openManual()),
     _decorateMic,
-    _phase == _Phase.idle ? null : _panel(context),
+    _phase == _Phase.idle ? null : _panel(),
   );
 }

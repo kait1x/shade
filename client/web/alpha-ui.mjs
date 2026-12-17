@@ -22,6 +22,7 @@ const inlineVoice = new InlineVoiceCapture({
   permitted: account => !document.hidden && selected === account && Boolean(client.session?.account),
   send: (account, bytes, mime) => client.sendMedia(account, b64(bytes), mime),
   voiceMime,
+  decodeWaveform: decodeVoiceWaveform,
 });
 window.addEventListener('pagehide', () => inlineVoice.cancel());
 document.addEventListener('visibilitychange', () => {
@@ -1739,7 +1740,14 @@ async function openApp() {
           const finished = await inlineVoice.finish(data.token);
           return JSON.stringify({ ok: true, data: finished });
         }
-        case 'voice.inline.listen': await inlineVoice.listen(data.token); break;
+        case 'voice.inline.waveform':
+          return JSON.stringify({ ok: true, data: await inlineVoice.waveform(data.token) });
+        case 'voice.inline.listen':
+          return JSON.stringify({ ok: true, data: await inlineVoice.listen(data.token) });
+        case 'voice.inline.status':
+          return JSON.stringify({ ok: true, data: inlineVoice.status(data.token) });
+        case 'voice.inline.seek':
+          return JSON.stringify({ ok: true, data: inlineVoice.seek(data.token, data.position) });
         case 'voice.inline.cancel': inlineVoice.cancel(data.token); break;
         case 'voice.inline.send': {
           const sent = await inlineVoice.submit(data.token);

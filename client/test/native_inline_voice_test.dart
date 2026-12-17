@@ -33,6 +33,7 @@ void main() {
               },
               builder: (manual, decorate, panel) => MessageInput(
                 onSend: (_) {},
+                onImageSelected: (_) {},
                 onVoiceRecord: manual,
                 voiceButtonBuilder: decorate,
                 voiceRecordingPanel: panel,
@@ -95,7 +96,11 @@ void main() {
     await mount(tester);
     final pointer = await hold(tester);
     expect(calls, ['voice.start']);
-    expect(find.text('← Отмена   ↑ Закрепить'), findsOneWidget);
+    expect(find.text('Влево — отмена'), findsOneWidget);
+    expect(find.byTooltip('Прикрепить фото'), findsNothing);
+    expect(find.byTooltip('Голосовое сообщение'), findsNothing);
+    expect(find.byKey(const Key('voice-lock-guide')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^0:\d\d,\d$')), findsOneWidget);
     await pointer.up();
     await tester.pumpAndSettle();
     expect(calls, ['voice.start', 'voice.finish']);
@@ -122,7 +127,8 @@ void main() {
     await pointer.up();
     await tester.pump();
     expect(calls, ['voice.start']);
-    expect(find.text('Запись закреплена'), findsOneWidget);
+    expect(find.text('Отмена'), findsOneWidget);
+    expect(find.byKey(const Key('voice-lock-guide')), findsNothing);
     await tester.tap(find.byTooltip('Остановить и прослушать'));
     await tester.pumpAndSettle();
     expect(find.byType(NativeVoicePlayer), findsOneWidget);
@@ -131,6 +137,63 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent.single, orderedEquals(clip));
     expect(calls.where((method) => method == 'voice.finish'), hasLength(1));
+  });
+
+  testWidgets(
+    'narrow screen: lock, preview and discard stay usable above system gestures',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(bottom: 28);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(() {
+        tester.view.reset();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      await mount(tester);
+      final pointer = await hold(tester);
+      final timer = find.byKey(const Key('voice-record-clock'));
+      final mic = find.byKey(const Key('voice-record-mic'));
+      expect(tester.getCenter(timer).dy, closeTo(tester.getCenter(mic).dy, 1));
+      expect(tester.getBottomLeft(mic).dy, lessThanOrEqualTo(612));
+      await pointer.moveBy(const Offset(0, -80));
+      await pointer.up();
+      await tester.pump();
+      expect(find.byTooltip('Прикрепить фото'), findsNothing);
+      final stop = find.byTooltip('Остановить и прослушать');
+      final send = find.byTooltip('Отправить голосовое');
+      expect(
+        tester.getBottomLeft(stop).dy,
+        lessThan(tester.getTopLeft(send).dy),
+      );
+      expect(tester.getCenter(timer).dy, closeTo(tester.getCenter(send).dy, 1));
+      expect(tester.getSize(send).shortestSide, greaterThanOrEqualTo(48));
+      await tester.tap(stop);
+      await tester.pumpAndSettle();
+      expect(find.byType(NativeVoicePlayer), findsOneWidget);
+      expect(find.byTooltip('Воспроизвести').hitTestable(), findsOneWidget);
+      expect(send.hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('Удалить запись'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Прикрепить фото'), findsOneWidget);
+      expect(find.byTooltip('Голосовое сообщение'), findsOneWidget);
+      expect(sent, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('lock and tap Cancel discards without finalizing', (
+    tester,
+  ) async {
+    await mount(tester);
+    final pointer = await hold(tester);
+    await pointer.moveBy(const Offset(0, -80));
+    await pointer.up();
+    await tester.pump();
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    expect(calls, ['voice.start', 'voice.cancel']);
+    expect(sent, isEmpty);
   });
 
   testWidgets('release while awaiting permission never starts the recorder', (

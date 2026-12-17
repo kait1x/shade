@@ -14,10 +14,10 @@ export function createVoiceRecorder(stream, Recorder = globalThis.MediaRecorder)
 export class InlineVoiceCapture {
   #session = null;
   constructor({
-    permitted, send, voiceMime, getStream = () => navigator.mediaDevices.getUserMedia({ audio: true, video: false }),
+    permitted, send, voiceMime, decodeWaveform, getStream = () => navigator.mediaDevices.getUserMedia({ audio: true, video: false }),
     makeRecorder = createVoiceRecorder, makePlayer = url => new Audio(url),
   }) {
-    Object.assign(this, { permitted, send, voiceMime, getStream, makeRecorder, makePlayer });
+    Object.assign(this, { permitted, send, voiceMime, decodeWaveform, getStream, makeRecorder, makePlayer });
   }
 
   #active(session) {
@@ -118,13 +118,46 @@ export class InlineVoiceCapture {
     return true;
   }
 
+  // Keep the draft in this session. Flutter receives only the small envelope,
+  // never the raw microphone bytes. Preview never blocks the send path.
+  async waveform(token) {
+    const session = this.#get(token);
+    if (!session.clip || !this.decodeWaveform || session.sending) return null;
+    try {
+      const bytes = new Uint8Array(await session.clip.arrayBuffer());
+      if (!this.#active(session) || session.sending) return null;
+      const data = await this.decodeWaveform(bytes, session.clip.type);
+      return this.#active(session) && !session.sending ? data : null;
+    } catch { return null; }
+  }
+
+  status(token) {
+    const { player } = this.#get(token);
+    return {
+      playing: Boolean(player && !player.paused && !player.ended),
+      position: !player?.ended && Number.isFinite(player?.currentTime) ? player.currentTime : 0,
+      duration: Number.isFinite(player?.duration) ? player.duration : 0,
+    };
+  }
+
+  seek(token, position) {
+    const { player, sending } = this.#get(token);
+    if (player && !sending && Number.isFinite(position)) {
+      // MediaRecorder WebM may report Infinity until the first complete play.
+      const duration = Number.isFinite(player.duration) ? player.duration : inlineVoiceLimitMs / 1000;
+      player.currentTime = Math.max(0, Math.min(position, duration));
+    }
+    return this.status(token);
+  }
+
   async listen(token) {
     const session = this.#get(token);
-    if (!session.clip) return;
+    if (!session.clip || session.sending) return null;
     session.url ||= URL.createObjectURL(session.clip);
     session.player ||= this.makePlayer(session.url);
-    if (!session.player.paused) { session.player.pause(); return; }
-    await session.player.play();
+    if (!session.player.paused) session.player.pause();
+    else await session.player.play();
+    return this.#active(session) ? this.status(token) : null;
   }
 
   async submit(token) {

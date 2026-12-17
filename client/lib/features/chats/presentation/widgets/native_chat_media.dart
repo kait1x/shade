@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shade/core/widgets/shade_motion.dart';
 
 import 'chat_location_map.dart';
+import 'voice_capture_rail.dart';
 import 'voice_recording_indicator.dart';
 import 'voice_waveform.dart';
 
@@ -371,7 +372,12 @@ String _time(int ms) {
 
 class NativeVoicePlayer extends StatefulWidget {
   const NativeVoicePlayer(
-      {super.key, required this.id, required this.bytes, required this.mine});
+      {super.key,
+      required this.id,
+      required this.bytes,
+      required this.mine,
+      this.previewDuration});
+  final Duration? previewDuration;
   final String id;
   final Uint8List bytes;
   final bool mine;
@@ -573,6 +579,19 @@ class _NativeVoicePlayerState extends State<NativeVoicePlayer>
 
   @override
   Widget build(BuildContext context) {
+    final preview = widget.previewDuration;
+    if (preview != null) {
+      return VoiceClipPreview(
+        samples: _waveform.samples,
+        position: Duration(milliseconds: _position),
+        duration: _duration > 0 ? Duration(milliseconds: _duration) : preview,
+        playing: _playing,
+        onListen: _loading ? null : _toggle,
+        onSeek: _ready && _duration > 0
+            ? (value) => _seek(value.inMilliseconds.toDouble())
+            : null,
+      );
+    }
     final color =
         widget.mine ? Colors.black87 : Theme.of(context).colorScheme.onSurface;
     return SizedBox(

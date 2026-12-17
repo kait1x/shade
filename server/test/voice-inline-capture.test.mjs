@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { InlineVoiceCapture, createVoiceRecorder } from '../../client/web/voice-capture.mjs';
 
-function fixture({ getStream, send } = {}) {
+function fixture({ getStream, send, decodeWaveform } = {}) {
   const calls = { made: 0, stopped: 0, sent: [], played: 0 };
   const makeStream = () => ({ getTracks: () => [{ stop: () => calls.stopped++ }] });
   let account = 'bob';
@@ -18,11 +18,12 @@ function fixture({ getStream, send } = {}) {
     },
   };
   const voice = new InlineVoiceCapture({
+    decodeWaveform,
     permitted: peer => peer === account,
     getStream: getStream ?? (() => Promise.resolve(makeStream())),
     makeRecorder: () => { calls.made++; return recorder; },
     makePlayer: () => ({
-      paused: true,
+      paused: true, duration: 3.2, currentTime: 0,
       async play() { calls.played++; this.paused = false; },
       pause() { this.paused = true; },
     }),
@@ -99,4 +100,53 @@ test('if encrypted transport rejects, the draft can be replayed and sent once on
   assert.equal(await voice.submit(5), true);
   assert.equal(calls.played, 1);
   assert.equal(calls.sent.length, 2);
+});
+
+test('draft waveform decodes the captured bytes and is private to the active chat', async () => {
+  const decoder = Promise.withResolvers();
+  let decoded = 0;
+  const { voice, calls, navigate } = fixture({ decodeWaveform: (bytes, mime) => {
+    assert.equal(mime, 'audio/webm');
+    assert.ok(bytes instanceof Uint8Array);
+    assert.equal(bytes.length, 256);
+    decoded++;
+    return decoder.promise;
+  } });
+  await voice.start(6, 'bob');
+  await voice.finish(6);
+  const waveform = voice.waveform(6);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(decoded, 1);
+  navigate('alice');
+  decoder.resolve({ samples: [0.2, 1, 0.3], duration: 3 });
+  assert.equal(await waveform, null);
+  assert.equal(calls.sent.length, 0);
+  voice.cancel();
+});
+
+test('preview reports play, seek, pause and rejects stale tokens without sending', async () => {
+  const peaks = { samples: [1, 0.2], duration: 3.2 };
+  const { voice, calls } = fixture({ decodeWaveform: async () => peaks });
+  await voice.start(7, 'bob');
+  await voice.finish(7);
+  assert.deepEqual(await voice.waveform(7), peaks);
+  assert.deepEqual(await voice.listen(7), { playing: true, position: 0, duration: 3.2 });
+  assert.deepEqual(voice.seek(7, 1.2), { playing: true, position: 1.2, duration: 3.2 });
+  assert.deepEqual(await voice.listen(7), { playing: false, position: 1.2, duration: 3.2 });
+  assert.equal(voice.seek(7, Infinity).position, 1.2);
+  assert.equal(voice.seek(7, -20).position, 0);
+  assert.equal(voice.seek(7, 400).position, 3.2);
+  voice.cancel(7);
+  assert.throws(() => voice.status(7), /отменена/);
+  assert.equal(calls.sent.length, 0);
+});
+
+test('an unavailable decoder leaves playback and send available', async () => {
+  const { voice, calls } = fixture({ decodeWaveform: async () => { throw Error('codec'); } });
+  await voice.start(8, 'bob');
+  await voice.finish(8);
+  assert.equal(await voice.waveform(8), null);
+  assert.equal((await voice.listen(8)).playing, true);
+  assert.equal(await voice.submit(8), true);
+  assert.equal(calls.sent.length, 1);
 });

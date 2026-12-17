@@ -275,7 +275,9 @@ class _MessageInputState extends State<MessageInput> {
   Widget build(BuildContext context) {
     final busy = _sendInProgress || _picking;
     final active = _hasText && !busy;
-    final voice = widget.onVoiceRecord != null && !_hasText && !busy;
+    final capturing = widget.voiceRecordingPanel != null;
+    final voice = capturing ||
+        (widget.onVoiceRecord != null && !_hasText && !busy);
     Widget decorateAction(Widget button) =>
         voice ? widget.voiceButtonBuilder?.call(context, button) ?? button : button;
     final face = SizedBox.square(
@@ -317,29 +319,32 @@ class _MessageInputState extends State<MessageInput> {
           padding: const EdgeInsets.fromLTRB(8, 5, 8, 6),
           child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             if (widget.onImageSelected != null)
-              IconButton(
-                tooltip: 'Прикрепить фото',
-                constraints:
-                    const BoxConstraints.tightFor(width: 48, height: 48),
-                onPressed: busy || widget.voiceRecordingPanel != null
-                    ? null
-                    : _pickImage,
-                icon: const Icon(Icons.add_rounded, size: 25),
+              Offstage(
+                offstage: capturing,
+                child: IconButton(
+                  tooltip: 'Прикрепить фото',
+                  constraints:
+                      const BoxConstraints.tightFor(width: 48, height: 48),
+                  onPressed: busy || capturing ? null : _pickImage,
+                  icon: const Icon(Icons.add_rounded, size: 25),
+                ),
               ),
             Expanded(
               child: AnimatedContainer(
-                duration: ShadeMotion.duration(context, 160),
+                duration: capturing ? Duration.zero : ShadeMotion.duration(context, 160),
                 constraints: const BoxConstraints(minHeight: 46),
+                // Keep the decorated subtree stable during a held gesture:
+                // removing its border replaces the padding and loses pointer-up.
                 decoration: BoxDecoration(
-                  color: context.shadeColor(ShadeColors.surfaceCard),
+                  color: capturing ? Colors.transparent : context.shadeColor(ShadeColors.surfaceCard),
                   borderRadius: BorderRadius.circular(23),
                   border: Border.all(
-                      color: context.shadeColor(_focusNode.hasFocus
+                      color: capturing ? Colors.transparent : context.shadeColor(_focusNode.hasFocus
                           ? const Color(0xFF626267)
                           : ShadeColors.greyBorder)),
                 ),
                 child:
-                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    Row(crossAxisAlignment: capturing ? CrossAxisAlignment.center : CrossAxisAlignment.end, children: [
                   Expanded(
                       child: widget.voiceRecordingPanel ?? TextField(
                     key: const Key('message-field'),
@@ -367,7 +372,8 @@ class _MessageInputState extends State<MessageInput> {
                   )),
                   // Only the glyph changes. Focus, touch target and the
                   // currently exposed Voice/Send action never crossfade.
-                  decorateAction(IconButton(
+                  // Keep the recognizer mounted to receive the original drag/release.
+                  Offstage(offstage: capturing, child: decorateAction(IconButton(
                     key: const Key('send-message'),
                     tooltip: voice ? 'Голосовое сообщение' : 'Отправить',
                     constraints:
@@ -396,7 +402,7 @@ class _MessageInputState extends State<MessageInput> {
                             ),
                             child: face,
                           ),
-                  )),
+                  ))),
                 ]),
               ),
             ),
